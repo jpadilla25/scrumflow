@@ -50,6 +50,7 @@ export default function Kanban() {
   const wishlistTasks = tasks.filter(task => String(task.status).toLowerCase() === "wishlist");
   const todoTasks = tasks.filter(task => String(task.status).toLowerCase() === "todo");
   const inProcessTasks = tasks.filter(task => String(task.status).toLowerCase() === "in_progress");
+  const reviewTasks = tasks.filter(task => String(task.status).toLowerCase() === "review");
   const finishedTasks = tasks.filter(task => String(task.status).toLowerCase() === "done");
 
   const isLoading = projectsLoading || tasksLoading;
@@ -69,7 +70,7 @@ export default function Kanban() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          {[...Array(4)].map((_, i) => (
+          {[...Array(5)].map((_, i) => (
             <Skeleton key={i} className="h-96 rounded-xl" />
           ))}
         </div>
@@ -116,7 +117,7 @@ export default function Kanban() {
           <p className="text-gray-500 mb-6">Create a project first to start managing tasks</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 h-full min-h-96">
+        <div className="flex gap-4 h-full min-h-96 overflow-x-auto pb-2" style={{ minWidth: "1100px" }}>
           <KanbanColumn
             title="Wishlist"
             status="wishlist"
@@ -144,6 +145,16 @@ export default function Kanban() {
             projects={projects}
             count={inProcessTasks.length}
             color="amber"
+            allTasks={tasks}
+            onCreateTask={() => setShowCreateTask(true)}
+          />
+          <KanbanColumn
+            title="Review"
+            status="review"
+            tasks={reviewTasks}
+            projects={projects}
+            count={reviewTasks.length}
+            color="cyan"
             allTasks={tasks}
             onCreateTask={() => setShowCreateTask(true)}
           />

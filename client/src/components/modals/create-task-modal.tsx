@@ -35,19 +35,24 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { insertTaskSchema } from "@shared/schema";
 import type { Project } from "@shared/schema";
 
-type UiStatus = "wishlist" | "todo" | "in-process" | "finished";
+type UiStatus = "wishlist" | "todo" | "in-process" | "review" | "finished";
 
 const formSchema = z.object({
   title: z.string().min(1, "Title is required").max(25, "Title must be 25 characters or less"),
   description: z.string().min(1, "Description is required").max(500, "Description must be 500 characters or less"),
   projectId: z.string().min(1, "Project is required"),
-  status: z.enum(["wishlist", "todo", "in-process", "finished"]),
+  status: z.enum(["wishlist", "todo", "in-process", "review", "finished"]),
+  type: z.enum(["story", "task", "bug"]).optional(),
+  storyPoints: z.number().min(0).max(100).optional(),
   assignedTo: z.string().optional(),
   focusToday: z.boolean().optional(),
+  difficulty: z.enum(["easy", "medium", "hard", "expert"]).optional(),
+  parentTaskId: z.string().optional(),
 });
-function uiToDbStatus(s: UiStatus): "wishlist" | "todo" | "in_progress" | "done" {
+function uiToDbStatus(s: UiStatus): "wishlist" | "todo" | "in_progress" | "review" | "done" {
   if (s === "wishlist") return "wishlist";
   if (s === "in-process") return "in_progress";
+  if (s === "review") return "review";
   if (s === "finished") return "done";
   return "todo";
 }
@@ -87,6 +92,10 @@ export default function CreateTaskModal({
       status: defaultStatus, // usa el valor recibido
       assignedTo: "",
       focusToday: defaultStatus === "in-process", // Auto-check si es in-process
+      type: "task" as const,
+      storyPoints: undefined,
+      difficulty: "medium" as const,
+      parentTaskId: "",
     },
   });
 
@@ -131,6 +140,10 @@ export default function CreateTaskModal({
         ...data, 
         status: uiToDbStatus(data.status as UiStatus),
         focusUserId: data.focusToday ? (data.assignedTo || undefined) : undefined,
+        difficulty: data.difficulty || 'medium',
+        parentTaskId: data.parentTaskId || undefined,
+        type: data.type || 'task',
+        storyPoints: data.storyPoints || undefined,
       };
       const response = await apiRequest("POST", "/api/tasks", payload);
       return response.json();
@@ -151,6 +164,8 @@ export default function CreateTaskModal({
         status: defaultStatus, // vuelve a la preselección de la columna
         assignedTo: "",
         focusToday: defaultStatus === "in-process",
+        difficulty: "medium",
+        parentTaskId: "",
       });
       onOpenChange(false);
     },
@@ -259,7 +274,87 @@ export default function CreateTaskModal({
                       <SelectItem value="wishlist">Wishlist</SelectItem>
                       <SelectItem value="todo">To-Do</SelectItem>
                       <SelectItem value="in-process">In Process</SelectItem>
+                      <SelectItem value="review">Review</SelectItem>
                       <SelectItem value="finished">Finished</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* Type selector */}
+            <FormField
+              control={form.control}
+              name="type"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Type</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value || "task"}>
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select type" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="story">📖 User Story</SelectItem>
+                      <SelectItem value="task">🔧 Task</SelectItem>
+                      <SelectItem value="bug">🐛 Bug</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* Story Points */}
+            <FormField
+              control={form.control}
+              name="storyPoints"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Story Points</FormLabel>
+                  <FormControl>
+                    <Select 
+                      onValueChange={(v) => field.onChange(v ? parseInt(v) : undefined)} 
+                      value={field.value?.toString() || ""}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Estimate (optional)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1">1 pt</SelectItem>
+                        <SelectItem value="2">2 pts</SelectItem>
+                        <SelectItem value="3">3 pts</SelectItem>
+                        <SelectItem value="5">5 pts</SelectItem>
+                        <SelectItem value="8">8 pts</SelectItem>
+                        <SelectItem value="13">13 pts</SelectItem>
+                        <SelectItem value="21">21 pts</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="difficulty"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Difficulty</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value || "medium"}>
+                    <FormControl>
+                      <SelectTrigger data-testid="select-task-difficulty">
+                        <SelectValue placeholder="Select difficulty" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="easy">Easy</SelectItem>
+                      <SelectItem value="medium">Medium</SelectItem>
+                      <SelectItem value="hard">Hard</SelectItem>
+                      <SelectItem value="expert">Expert</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormMessage />

@@ -26,7 +26,9 @@ export const tasks = pgTable("tasks", {
   title: text("title").notNull(),
   description: text("description").notNull(),
   projectId: varchar("project_id").references(() => projects.id),
-  status: text("status").notNull().default("wishlist"), // wishlist, todo, in-process, finished
+  status: text("status").notNull().default("wishlist"), // wishlist, todo, in_progress, review, done
+  type: text("type").notNull().default("task"), // story, task, bug
+  storyPoints: integer("story_points"), // Estimation in story points
   assignedTo: varchar("assigned_to"), // Usuario asignado a la tarea
   orderIndex: integer("order_index"), // Posición dentro de la columna (status) por proyecto
   dueDate: timestamp("due_date"), // Fecha de vencimiento para agenda
@@ -35,6 +37,8 @@ export const tasks = pgTable("tasks", {
   focusDate: timestamp("focus_date"), // Date when marked as focus
   focusUserId: varchar("focus_user_id"), // User who marked as focus
   completionNotes: text("completion_notes"), // Notes added when task is completed
+  parentTaskId: varchar("parent_task_id"), // Sub-task parent reference
+  difficulty: text("difficulty").default("medium"), // easy, medium, hard, expert
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -107,6 +111,18 @@ export const projectMessages = pgTable("project_messages", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+export const directMessages = pgTable("direct_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  senderId: varchar("sender_id").notNull(), // Usuario que envía
+  receiverId: varchar("receiver_id").notNull(), // Usuario que recibe
+  message: text("message").notNull(),
+  edited: boolean("edited").notNull().default(false),
+  editedAt: timestamp("edited_at"),
+  read: boolean("read").notNull().default(false), // Si fue leído
+  readAt: timestamp("read_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const insertProjectSchema = createInsertSchema(projects).omit({
   id: true,
   createdAt: true,
@@ -122,6 +138,8 @@ export const insertTaskSchema = createInsertSchema(tasks).omit({
   createdAt: true,
 }).extend({
   orderIndex: z.number().int().optional().nullable(),
+  type: z.string().optional().default("task"),
+  storyPoints: z.number().int().optional().nullable(),
 });
 
 export const insertWishlistItemSchema = createInsertSchema(wishlistItems).omit({
@@ -157,11 +175,55 @@ export const insertAttachmentSchema = createInsertSchema(attachments).omit({
   updatedAt: true,
 });
 
+export const sprints = pgTable("sprints", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  goal: text("goal"),
+  status: text("status").notNull().default("planning"), // planning, active, completed, cancelled
+  startDate: timestamp("start_date").notNull(),
+  endDate: timestamp("end_date").notNull(),
+  createdBy: varchar("created_by").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const sprintTasks = pgTable("sprint_tasks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sprintId: varchar("sprint_id").notNull().references(() => sprints.id, { onDelete: "cascade" }),
+  taskId: varchar("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  addedAt: timestamp("added_at").defaultNow(),
+  addedBy: varchar("added_by").notNull(),
+});
+
+export const insertSprintSchema = createInsertSchema(sprints).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  startDate: z.union([z.string(), z.date()]),
+  endDate: z.union([z.string(), z.date()]),
+});
+
+export const insertSprintTaskSchema = createInsertSchema(sprintTasks).omit({
+  id: true,
+  addedAt: true,
+});
+
 export const insertProjectMessageSchema = createInsertSchema(projectMessages).omit({
   id: true,
   createdAt: true,
   edited: true,
   editedAt: true,
+});
+
+export const insertDirectMessageSchema = createInsertSchema(directMessages).omit({
+  id: true,
+  createdAt: true,
+  edited: true,
+  editedAt: true,
+  read: true,
+  readAt: true,
 });
 
 export type InsertProject = z.infer<typeof insertProjectSchema>;
@@ -190,3 +252,12 @@ export type Attachment = typeof attachments.$inferSelect;
 
 export type InsertProjectMessage = z.infer<typeof insertProjectMessageSchema>;
 export type ProjectMessage = typeof projectMessages.$inferSelect;
+
+export type InsertDirectMessage = z.infer<typeof insertDirectMessageSchema>;
+export type DirectMessage = typeof directMessages.$inferSelect;
+
+export type InsertSprint = z.infer<typeof insertSprintSchema>;
+export type Sprint = typeof sprints.$inferSelect;
+
+export type InsertSprintTask = z.infer<typeof insertSprintTaskSchema>;
+export type SprintTask = typeof sprintTasks.$inferSelect;

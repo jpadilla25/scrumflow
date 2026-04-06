@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Edit2, Trash2, ChevronLeft, ChevronRight, Save, X, Flame, FileText, Paperclip } from "lucide-react";
+import { Edit2, Trash2, ChevronLeft, ChevronRight, Save, X, Flame, FileText, Paperclip, Plus, ListTree, ChevronDown } from "lucide-react";
 import { AdminCreatedBadge } from "@/components/ui/admin-created-badge";
 import { AssignedBadge } from "@/components/ui/assigned-badge";
 import { TaskCollaboratorBadge } from "@/components/ui/collaborator-badge";
@@ -23,7 +23,7 @@ import type { Task, Project } from "@shared/schema";
 interface TaskCardProps {
   task: Task;
   project?: Project;
-  color: "slate" | "amber" | "emerald" | "purple";
+  color: "slate" | "amber" | "emerald" | "purple" | "cyan";
   /** newStatus usa vocabulario UI: "wishlist" | "todo" | "in-process" | "finished" */
   onStatusChange?: (taskId: string, newStatus: string) => void;
   /** Reordenamiento intra-columna: sourceId (arrastrado) -> targetId (tarjeta objetivo) con posición */
@@ -33,19 +33,21 @@ interface TaskCardProps {
 }
 
 /** DB -> UI */
-function toUiStatus(s: string | undefined | null): "wishlist" | "todo" | "in-process" | "finished" {
+function toUiStatus(s: string | undefined | null): "wishlist" | "todo" | "in-process" | "review" | "finished" {
   if (!s) return "todo";
   const v = String(s).toLowerCase();
   if (v === "in_progress" || v === "in-progress" || v === "in process") return "in-process";
+  if (v === "review") return "review";
   if (v === "done" || v === "finished" || v === "complete" || v === "completed") return "finished";
   if (v === "wishlist") return "wishlist";
   return "todo";
 }
 
 /** UI -> DB */
-function uiToDbStatus(s: string): "wishlist" | "todo" | "in_progress" | "done" {
+function uiToDbStatus(s: string): "wishlist" | "todo" | "in_progress" | "review" | "done" {
   const v = String(s).toLowerCase();
   if (v === "in-process" || v === "in progress" || v === "in_progress") return "in_progress";
+  if (v === "review") return "review";
   if (v === "finished" || v === "done" || v === "complete" || v === "completed") return "done";
   if (v === "wishlist") return "wishlist";
   return "todo";
@@ -124,11 +126,53 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
   const [isBusy, setIsBusy] = useState(false);
   const [editTitle, setEditTitle] = useState(task.title);
   const [editDescription, setEditDescription] = useState(task.description);
-  const [editUiStatus, setEditUiStatus] = useState<"wishlist" | "todo" | "in-process" | "finished">(toUiStatus(task.status));
+  const [editUiStatus, setEditUiStatus] = useState<"wishlist" | "todo" | "in-process" | "review" | "finished">(toUiStatus(task.status));
   const [editAssignedTo, setEditAssignedTo] = useState<string | null>(task.assignedTo ?? null);
   const [isNotesExpanded, setIsNotesExpanded] = useState(false);
   const [showAttachmentsModal, setShowAttachmentsModal] = useState(false);
   const maxNotesLength = 250;
+
+  // Sub-task state
+  const [showSubTasks, setShowSubTasks] = useState(false);
+  const [newSubTaskTitle, setNewSubTaskTitle] = useState("");
+  const [isAddingSubTask, setIsAddingSubTask] = useState(false);
+
+  // Sub-task queries
+  const { data: subTaskCount } = useQuery<{ total: number; completed: number }>({
+    queryKey: [`/api/tasks/${task.id}/subtask-count`],
+  });
+
+  const { data: subTasks = [] } = useQuery<any[]>({
+    queryKey: [`/api/tasks/${task.id}/subtasks`],
+    enabled: showSubTasks,
+  });
+
+  const createSubTaskMutation = useMutation({
+    mutationFn: async (title: string) => {
+      const res = await apiRequest("POST", "/api/tasks", {
+        title,
+        description: "",
+        projectId: task.projectId,
+        status: "todo",
+        type: "task",
+        parentTaskId: task.id,
+        difficulty: "medium",
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      setNewSubTaskTitle("");
+      setIsAddingSubTask(false);
+      queryClient.invalidateQueries({ queryKey: [`/api/tasks/${task.id}/subtasks`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/tasks/${task.id}/subtask-count`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to create sub-task.", variant: "destructive" });
+    },
+  });
+
+  const hasSubTasks = subTaskCount && subTaskCount.total > 0;
 
   // Ref para drag image personalizado
   const dragImageRef = useRef<HTMLDivElement | null>(null);
@@ -461,6 +505,7 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
       case "amber": return "border-amber-200";
       case "emerald": return "border-emerald-200";
       case "purple": return "border-purple-200";
+      case "cyan": return "border-cyan-200";
     }
   };
 
@@ -482,14 +527,16 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
     switch (currentUiStatus) {
       case "wishlist": return "todo";
       case "todo": return "in-process";
-      case "in-process": return "finished";
+      case "in-process": return "review";
+      case "review": return "finished";
       default: return null;
     }
   };
 
   const getPreviousStage = (currentUiStatus: string) => {
     switch (currentUiStatus) {
-      case "finished": return "in-process";
+      case "finished": return "review";
+      case "review": return "in-process";
       case "in-process": return "todo";
       case "todo": return "wishlist";
       default: return null;
@@ -550,15 +597,15 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
           <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 w-2 h-2 rounded-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.8)] pointer-events-none animate-in zoom-in-50" />
         </>
       )}
-      <CardContent className="p-4 relative">
+      <CardContent className="p-3 relative">
         {/* Barra de estado sutil en la parte superior */}
         <div className={`absolute top-0 left-0 right-0 h-0.5 ${isFinished ? "bg-emerald-400" : "bg-gradient-to-r from-transparent via-blue-200 to-transparent opacity-0 group-hover:opacity-100"} transition-opacity duration-300`} />
         {/* Header + actions */}
-        <div className="flex items-start justify-between mb-3">
+        <div className="flex items-start justify-between mb-1.5">
           {!isEditing ? (
             <div className="flex-1 min-w-0 pr-1">
               <h4
-                className={`text-sm font-semibold text-gray-900 transition-colors duration-300 group-hover:text-blue-700 ${isFinished ? "line-through text-gray-500" : ""} truncate`}
+                className={`text-sm font-semibold text-gray-900 transition-colors duration-300 group-hover:text-blue-700 ${isFinished ? "line-through text-gray-500" : ""} line-clamp-2 break-words`}
                 data-testid={`text-task-title-${task.id}`}
                 title={task.title}
               >
@@ -580,8 +627,8 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
             </div>
           )}
 
-          {/* Action buttons */}
-          <div className="flex space-x-0.5 flex-shrink-0">
+          {/* Action buttons - visible on hover only */}
+          <div className="flex flex-wrap gap-0 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
             {!isEditing && !isConfirmingDelete && canMovePrevious && (
               <Button
                 variant="ghost"
@@ -772,7 +819,7 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
               </div>
             ) : (
               // Show description for non-finished or tasks without completion notes
-              <p className="text-xs text-gray-600 mb-3 transition-colors duration-300 group-hover:text-gray-800 break-words overflow-wrap-anywhere whitespace-pre-wrap leading-relaxed" data-testid={`text-task-description-${task.id}`}>
+              <p className="text-xs text-gray-500 mb-2 line-clamp-2 break-words leading-relaxed" data-testid={`text-task-description-${task.id}`}>
                 {task.description}
               </p>
             )}
@@ -793,18 +840,7 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
           </div>
         )}
 
-        {/* Status-specific content */}
-        {!isEditing && uiStatus === "in-process" && (
-          <div className="mb-3">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs text-gray-500">Progress</span>
-              <span className="text-xs text-gray-700">65%</span>
-            </div>
-            <div className="bg-gray-200 rounded-full h-1.5">
-              <div className="bg-warning-amber h-1.5 rounded-full" style={{ width: "65%" }} />
-            </div>
-          </div>
-        )}
+        {/* Status-specific content - reserved for future use */}
 
         {/* Assignee selector (solo en edición y si hay colaboradores) */}
         {isEditing && isCollaborative && (
@@ -869,6 +905,7 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
                     {editUiStatus === "wishlist" && <><span className="w-2 h-2 rounded-full bg-purple-500"></span>Wishlist</>}
                     {editUiStatus === "todo" && <><span className="w-2 h-2 rounded-full bg-slate-500"></span>To-Do</>}
                     {editUiStatus === "in-process" && <><span className="w-2 h-2 rounded-full bg-amber-500"></span>In Process</>}
+                    {editUiStatus === "review" && <><span className="w-2 h-2 rounded-full bg-cyan-500"></span>Review</>}
                     {editUiStatus === "finished" && <><span className="w-2 h-2 rounded-full bg-emerald-500"></span>Finished</>}
                   </span>
                   <span className="ml-2 text-gray-400">▼</span>
@@ -897,6 +934,13 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
                   In Process
                 </DropdownMenuItem>
                 <DropdownMenuItem 
+                  onClick={() => setEditUiStatus("review")}
+                  className="cursor-pointer hover:bg-cyan-50"
+                >
+                  <span className="w-2 h-2 rounded-full bg-cyan-500 mr-2"></span>
+                  Review
+                </DropdownMenuItem>
+                <DropdownMenuItem 
                   onClick={() => setEditUiStatus("finished")}
                   className="cursor-pointer hover:bg-emerald-50"
                 >
@@ -916,9 +960,120 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
           />
         )}
 
+        {/* Sub-tasks section */}
+        {!isEditing && (
+          <div className="mb-2">
+            <div className="flex items-center justify-between">
+              {hasSubTasks ? (
+                <button
+                  onClick={(e) => { e.stopPropagation(); setShowSubTasks(!showSubTasks); }}
+                  className="flex items-center gap-1.5 text-[10px] text-gray-500 hover:text-gray-700 transition-colors"
+                >
+                  <ListTree className="h-3 w-3" />
+                  <span>{subTaskCount!.completed}/{subTaskCount!.total}</span>
+                  <div className="w-14 h-1 bg-gray-200 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-blue-500 rounded-full transition-all"
+                      style={{ width: `${Math.round((subTaskCount!.completed / subTaskCount!.total) * 100)}%` }}
+                    />
+                  </div>
+                </button>
+              ) : (
+                <span className="text-[10px] text-gray-400 flex items-center gap-1">
+                  <ListTree className="h-3 w-3" />
+                </span>
+              )}
+              <button
+                onClick={(e) => { e.stopPropagation(); setIsAddingSubTask(!isAddingSubTask); setShowSubTasks(true); }}
+                className="flex items-center gap-1 text-[10px] text-gray-400 hover:text-blue-600 transition-colors px-1 py-0.5 rounded hover:bg-blue-50"
+                title="Add sub-task"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Sub-task</span>
+              </button>
+            </div>
+
+            {showSubTasks && (
+              <div className="mt-1.5 space-y-1 border-l-2 border-gray-200 pl-2 ml-1">
+                {subTasks.map((st: any) => (
+                  <div key={st.id} className="flex items-center gap-1.5 py-0.5">
+                    <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                      st.status === "done" ? "bg-emerald-400" :
+                      st.status === "in_progress" ? "bg-amber-400" :
+                      st.status === "review" ? "bg-cyan-400" :
+                      st.status === "todo" ? "bg-slate-400" : "bg-gray-300"
+                    }`} />
+                    <span className={`text-[10px] flex-1 truncate ${st.status === "done" ? "line-through text-gray-400" : "text-gray-600"}`}>
+                      {st.title}
+                    </span>
+                  </div>
+                ))}
+
+                {isAddingSubTask && (
+                  <div className="flex items-center gap-1 mt-1">
+                    <Input
+                      value={newSubTaskTitle}
+                      onChange={(e) => setNewSubTaskTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && newSubTaskTitle.trim()) {
+                          createSubTaskMutation.mutate(newSubTaskTitle.trim());
+                        }
+                        if (e.key === "Escape") {
+                          setIsAddingSubTask(false);
+                          setNewSubTaskTitle("");
+                        }
+                      }}
+                      placeholder="Sub-task title..."
+                      className="h-5 text-[10px] px-1.5 border-gray-200 focus:border-blue-400"
+                      autoFocus
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 w-5 p-0 text-blue-600 hover:text-blue-700"
+                      disabled={!newSubTaskTitle.trim() || createSubTaskMutation.isPending}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (newSubTaskTitle.trim()) createSubTaskMutation.mutate(newSubTaskTitle.trim());
+                      }}
+                    >
+                      <Save className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 w-5 p-0 text-gray-400 hover:text-gray-600"
+                      onClick={(e) => { e.stopPropagation(); setIsAddingSubTask(false); setNewSubTaskTitle(""); }}
+                    >
+                      <X className="h-3 w-3" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Footer */}
-        <div className="pt-3 border-t border-gray-100 mt-3">
-          <div className="flex items-center gap-2 flex-wrap">
+        <div className="pt-2 border-t border-gray-100 mt-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Type badge */}
+            {(task as any).type && (task as any).type !== 'task' && (
+              <Badge variant="outline" className={`text-[9px] px-1.5 py-0 h-4 font-medium ${
+                (task as any).type === 'story' ? 'border-blue-300 text-blue-700 bg-blue-50' :
+                (task as any).type === 'bug' ? 'border-red-300 text-red-700 bg-red-50' :
+                'border-gray-300 text-gray-600'
+              }`}>
+                {(task as any).type === 'story' ? '📖 Story' : '🐛 Bug'}
+              </Badge>
+            )}
+            {/* Story points badge */}
+            {(task as any).storyPoints && (
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-medium border-violet-300 text-violet-700 bg-violet-50">
+                {(task as any).storyPoints} pts
+              </Badge>
+            )}
             {/* Created by badges */}
             <AdminCreatedBadge 
               createdByAdminUsername={(task as any).created_by_admin_username}
@@ -939,6 +1094,17 @@ export default function TaskCard({ task, project, color, onStatusChange, onReord
             )}
             {/* Attachment count */}
             <AttachmentCount entityType="task" entityId={task.id} />
+            {/* Difficulty badge */}
+            {(task as any).difficulty && (task as any).difficulty !== 'medium' && (
+              <Badge variant="outline" className={`text-[9px] px-1.5 py-0 h-4 font-medium ${
+                (task as any).difficulty === 'easy' ? 'border-green-300 text-green-700 bg-green-50' :
+                (task as any).difficulty === 'hard' ? 'border-orange-300 text-orange-700 bg-orange-50' :
+                (task as any).difficulty === 'expert' ? 'border-red-300 text-red-700 bg-red-50' :
+                'border-gray-300 text-gray-600'
+              }`}>
+                {(task as any).difficulty}
+              </Badge>
+            )}
           </div>
           {/* Completed date - mostrar en línea separada si está finished */}
           {!isEditing && isFinished && (

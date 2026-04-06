@@ -5,7 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, Plus, Clock, CheckCircle, Folder, Edit2, RefreshCw } from "lucide-react";
+import { ArrowLeft, Plus, Clock, CheckCircle, Folder, Edit2, RefreshCw, Eye, LayoutGrid, List, Timer, BarChart3 } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Link } from "wouter";
 import { AdminCreatedBadge } from "@/components/ui/admin-created-badge";
 import { OwnerBadge } from "@/components/ui/owner-badge";
@@ -18,8 +19,9 @@ import TodaysFocus from "@/components/project/todays-focus";
 import SyncIndicator from "@/components/project/sync-indicator";
 import FloatingNoteButton from "@/components/ui/floating-note-button";
 import TaskCalendar from "@/components/calendar/task-calendar";
+import ProjectSprints from "@/components/project/project-sprints";
+import ProjectBacklog from "@/components/project/project-backlog";
 import AttachmentList from "@/components/attachments/attachment-list";
-import ProjectChat from "@/components/chat/project-chat";
 import { useProjectSync } from "@/hooks/use-project-sync";
 import type { Project, Task } from "@shared/schema";
 import { Input } from "@/components/ui/input";
@@ -33,7 +35,7 @@ import {
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
-type UiStatus = "wishlist" | "todo" | "in-process" | "finished";
+type UiStatus = "wishlist" | "todo" | "in-process" | "review" | "finished";
 
 export default function ProjectDetail() {
   const { id } = useParams();
@@ -96,6 +98,7 @@ export default function ProjectDetail() {
   const wishlistTasks = projectTasks.filter(task => task.status === "wishlist");
   const todoTasks      = projectTasks.filter(task => task.status === "todo");
   const inProcessTasks = projectTasks.filter(task => task.status === "in_progress"); // DB
+  const reviewTasks    = projectTasks.filter(task => task.status === "review");      // DB
   const finishedTasks  = projectTasks.filter(task => task.status === "done");        // DB
 
   const isLoading = projectLoading || tasksLoading;
@@ -211,270 +214,223 @@ export default function ProjectDetail() {
       <div className="absolute top-32 right-32 w-12 h-12 bg-emerald-200/20 rounded-full animate-pulse-slow" style={{animationDelay: '1s'}}></div>
       <div className="absolute bottom-20 right-20 w-20 h-20 bg-purple-200/20 rounded-full animate-bounce-slow" style={{animationDelay: '2s'}}></div>
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-8 animate-fade-in-up">
-        <div className="flex items-start space-x-3 sm:space-x-4">
+      <div className="mb-8 animate-fade-in-up">
+        {/* Row 1: Back + Name + Actions */}
+        <div className="flex items-center gap-3 mb-3">
           <Link href="/projects">
             <Button 
-              variant="outline" 
-              size="default" 
+              variant="ghost" 
+              size="sm" 
               data-testid="button-back-to-projects" 
-              className="transition-all duration-300 hover:scale-110 hover:-translate-y-1 hover:bg-blue-50 hover:border-blue-400 hover:shadow-lg border-2 px-4 py-2 h-auto"
+              className="h-8 px-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 flex-shrink-0"
             >
-              <ArrowLeft className="h-5 w-5 mr-2 transition-transform duration-300 group-hover:-translate-x-1" />
-              <span className="font-medium">Back</span>
+              <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>
-          <div className="w-12 h-12 sm:w-16 sm:h-16 bg-primary-blue rounded-xl flex items-center justify-center text-xl sm:text-2xl transition-all duration-300 hover:scale-110 hover:rotate-3 hover:bg-blue-600 hover:shadow-lg animate-fade-in-up" style={{animationDelay: '0.1s'}}>
-            <span className="transition-transform duration-300 hover:scale-125">{getCategoryIcon(project.category)}</span>
+          <div className="w-10 h-10 bg-primary-blue rounded-lg flex items-center justify-center text-lg flex-shrink-0">
+            <span>{getCategoryIcon(project.category)}</span>
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900 transition-all duration-300 hover:text-blue-600 hover:scale-105 hover:-translate-y-1 hover:rotate-1 cursor-default animate-fade-in-left break-words mb-3" data-testid="text-project-name" style={{animationDelay: '0.2s'}}>
+            <h2 className="text-xl sm:text-2xl font-bold text-gray-900 truncate" data-testid="text-project-name">
               {project.name}
             </h2>
-            
-            {/* Todos los badges en horizontal */}
-            <div className="flex items-center gap-2 flex-wrap mb-2 animate-fade-in-up" style={{animationDelay: '0.3s'}}>
-              <div className="transition-all duration-300 hover:scale-110 hover:-translate-y-1 hover:rotate-2">
-                <OwnerBadge 
-                  ownerUsername={(project as any).owner_username}
-                  ownerFullName={(project as any).owner_full_name}
-                />
+          </div>
+          {/* Member avatars */}
+          <div className="flex items-center gap-0.5 flex-shrink-0 mr-2">
+            {members.slice(0, 4).map((m: any, i: number) => (
+              <div
+                key={m.userId || i}
+                className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center text-[10px] font-bold text-white border-2 border-white -ml-1.5 first:ml-0"
+                title={m.username || m.userId}
+              >
+                {(m.full_name || m.username || "?").charAt(0).toUpperCase()}
               </div>
-              <div className="transition-all duration-300 hover:scale-110 hover:-translate-y-1 hover:-rotate-2">
-                <AdminCreatedBadge 
-                  createdByAdminUsername={(project as any).created_by_admin_username}
-                />
+            ))}
+            {members.length > 4 && (
+              <div className="w-7 h-7 rounded-full bg-gray-200 flex items-center justify-center text-[10px] font-medium text-gray-600 border-2 border-white -ml-1.5">
+                +{members.length - 4}
               </div>
-              <div className="transition-all duration-300 hover:scale-110 hover:-translate-y-1 hover:rotate-1">
-                <SyncIndicator 
-                  collaboratorCount={members.length}
-                  lastSyncTime={new Date()}
-                  isOnline={true}
-                />
-              </div>
-            </div>
-            
-            <p className="text-sm sm:text-base text-gray-600 mb-2 transition-all duration-300 hover:text-gray-900 hover:translate-x-1 hover:scale-105 animate-fade-in-left break-words cursor-default" data-testid="text-project-description" style={{animationDelay: '0.4s'}}>
+            )}
+            <ProjectMembers projectId={id!} isOwner={true} compact />
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <NotificationBell />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={openEditModal}
+              data-testid="button-edit-project"
+              className="h-8 w-8 p-0 text-gray-500 hover:text-blue-600 hover:bg-blue-50"
+            >
+              <Edit2 className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={forceSync}
+              title="Sync"
+              data-testid="button-sync-project"
+              className="h-8 w-8 p-0 text-gray-500 hover:text-green-600 hover:bg-green-50"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => { setDefaultStatusUi("wishlist"); setShowCreateTask(true); }}
+              className="bg-primary-blue text-white hover:bg-blue-600 h-8 px-3 text-xs"
+              data-testid="button-add-task"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1" />
+              Add Task
+            </Button>
+          </div>
+        </div>
+
+        {/* Row 2: Badges + Description + Stats */}
+        <div className="ml-[52px] sm:ml-[52px]">
+          <div className="flex items-center gap-2 flex-wrap mb-1.5">
+            <OwnerBadge 
+              ownerUsername={(project as any).owner_username}
+              ownerFullName={(project as any).owner_full_name}
+            />
+            <AdminCreatedBadge 
+              createdByAdminUsername={(project as any).created_by_admin_username}
+            />
+            <SyncIndicator 
+              collaboratorCount={members.length}
+              lastSyncTime={new Date()}
+              isOnline={true}
+            />
+          </div>
+          {project.description && (
+            <p className="text-sm text-gray-600 mb-1 break-words" data-testid="text-project-description">
               {project.description}
             </p>
-            <div className="flex items-center gap-3 sm:gap-4 flex-wrap text-xs sm:text-sm">
-              <span className="text-gray-500 transition-all duration-300 hover:text-blue-600 hover:scale-110 hover:-translate-y-0.5 cursor-default">
-                {projectTasks.length} task{projectTasks.length !== 1 ? "s" : ""} total
-              </span>
-              <span className="text-gray-500 transition-all duration-300 hover:text-green-600 hover:scale-110 hover:-translate-y-0.5 cursor-default">
-                {Math.round(progress)}% complete
-              </span>
-            </div>
+          )}
+          <div className="flex items-center gap-3 text-xs text-gray-500">
+            <span>{projectTasks.length} task{projectTasks.length !== 1 ? "s" : ""} total</span>
+            <span>{Math.round(progress)}% complete</span>
           </div>
         </div>
-        <div className="flex items-center gap-2 sm:gap-3 animate-fade-in-up w-full lg:w-auto" style={{animationDelay: '0.5s'}}>
-          <NotificationBell />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={openEditModal}
-            data-testid="button-edit-project"
-            className="group transition-all duration-300 hover:scale-105 hover:-translate-y-0.5 hover:shadow-md hover:border-blue-300 hover:bg-blue-50 flex-1 lg:flex-none"
-          >
-            <Edit2 className="h-4 w-4 sm:mr-2 transition-transform duration-300 group-hover:rotate-12" />
-            <span className="hidden xs:inline">Edit</span>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={forceSync}
-            title="Sync project with collaborators"
-            data-testid="button-sync-project"
-            className="group transition-all duration-300 hover:scale-105 hover:-translate-y-0.5 hover:shadow-md hover:border-green-300 hover:bg-green-50 flex-1 lg:flex-none"
-          >
-            <RefreshCw className="h-4 w-4 sm:mr-2 transition-transform duration-300 group-hover:rotate-180" />
-            <span className="hidden xs:inline">Sync</span>
-          </Button>
-          <Button
-            onClick={() => { setDefaultStatusUi("wishlist"); setShowCreateTask(true); }}
-            className="group bg-primary-blue text-white hover:bg-blue-600 transition-all duration-300 hover:scale-105 hover:-translate-y-0.5 hover:shadow-lg flex-1 lg:flex-none"
-            data-testid="button-add-task"
-          >
-            <Plus className="h-4 w-4 sm:mr-2 transition-transform duration-300 group-hover:rotate-90" />
-            <span className="hidden xs:inline">Add Task</span>
-          </Button>
-        </div>
       </div>
 
-      {/* Progress Overview */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-        <Card className="group cursor-pointer transition-all duration-300 hover:shadow-2xl hover:shadow-purple-500/20 hover:-translate-y-2 hover:scale-105 animate-fade-in-up" style={{animationDelay: '0.6s'}} onClick={() => scrollToKanban('wishlist')}>
-          <CardContent className="p-6">
-            <div className="flex items-center">
-              <div className="w-12 h-12 bg-purple-100 rounded-lg flex items-center justify-center transition-all duration-300 group-hover:bg-purple-200 group-hover:scale-110 group-hover:rotate-3">
-                <Folder className="text-purple-600 h-5 w-5 transition-all duration-300 group-hover:scale-125" />
-              </div>
-              <div className="ml-4 transition-all duration-300 group-hover:translate-x-1">
-                <p className="text-sm font-medium text-gray-600 transition-colors duration-300 group-hover:text-purple-600">Wishlist</p>
-                <p className="text-2xl font-bold text-gray-900 transition-all duration-300 group-hover:text-purple-700 group-hover:scale-110" data-testid="stat-wishlist-tasks">{wishlistTasks.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {/* Main Tabs */}
+      <Tabs defaultValue="board" className="w-full">
+        <TabsList className="mb-4 bg-white border shadow-sm">
+          <TabsTrigger value="board" className="gap-1.5 data-[state=active]:bg-blue-50 data-[state=active]:text-blue-700">
+            <LayoutGrid className="h-3.5 w-3.5" /> Board
+          </TabsTrigger>
+          <TabsTrigger value="backlog" className="gap-1.5 data-[state=active]:bg-amber-50 data-[state=active]:text-amber-700">
+            <List className="h-3.5 w-3.5" /> Backlog
+          </TabsTrigger>
+          <TabsTrigger value="sprints" className="gap-1.5 data-[state=active]:bg-purple-50 data-[state=active]:text-purple-700">
+            <Timer className="h-3.5 w-3.5" /> Sprints
+          </TabsTrigger>
+        </TabsList>
 
-        <Card className="group cursor-pointer transition-all duration-300 hover:shadow-2xl hover:shadow-slate-500/20 hover:-translate-y-2 hover:scale-105 animate-fade-in-up" style={{animationDelay: '0.7s'}} onClick={() => scrollToKanban('todo')}>
-          <CardContent className="p-6">
-            <div className="flex items-center">
-              <div className="w-12 h-12 bg-slate-100 rounded-lg flex items-center justify-center transition-all duration-300 group-hover:bg-slate-200 group-hover:scale-110 group-hover:rotate-3">
-                <Clock className="text-slate-600 h-5 w-5 transition-all duration-300 group-hover:scale-125" />
-              </div>
-              <div className="ml-4 transition-all duration-300 group-hover:translate-x-1">
-                <p className="text-sm font-medium text-gray-600 transition-colors duration-300 group-hover:text-slate-600">To-Do</p>
-                <p className="text-2xl font-bold text-gray-900 transition-all duration-300 group-hover:text-slate-700 group-hover:scale-110" data-testid="stat-todo-tasks">{todoTasks.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="group cursor-pointer transition-all duration-300 hover:shadow-2xl hover:shadow-amber-500/20 hover:-translate-y-2 hover:scale-105 animate-fade-in-up" style={{animationDelay: '0.8s'}} onClick={() => scrollToKanban('in-process')}>
-          <CardContent className="p-6">
-            <div className="flex items-center">
-              <div className="w-12 h-12 bg-amber-100 rounded-lg flex items-center justify-center transition-all duration-300 group-hover:bg-amber-200 group-hover:scale-110 group-hover:rotate-3">
-                <Clock className="text-warning-amber h-5 w-5 transition-all duration-300 group-hover:scale-125" />
-              </div>
-              <div className="ml-4 transition-all duration-300 group-hover:translate-x-1">
-                <p className="text-sm font-medium text-gray-600 transition-colors duration-300 group-hover:text-amber-600">In Process</p>
-                <p className="text-2xl font-bold text-gray-900 transition-all duration-300 group-hover:text-amber-700 group-hover:scale-110" data-testid="stat-inprocess-tasks">{inProcessTasks.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="group cursor-pointer transition-all duration-300 hover:shadow-2xl hover:shadow-emerald-500/20 hover:-translate-y-2 hover:scale-105 animate-fade-in-up" style={{animationDelay: '0.9s'}} onClick={() => scrollToKanban('finished')}>
-          <CardContent className="p-6">
-            <div className="flex items-center">
-              <div className="w-12 h-12 bg-emerald-100 rounded-lg flex items-center justify-center transition-all duration-300 group-hover:bg-emerald-200 group-hover:scale-110 group-hover:rotate-3">
-                <CheckCircle className="text-success-green h-5 w-5 transition-all duration-300 group-hover:scale-125" />
-              </div>
-              <div className="ml-4 transition-all duration-300 group-hover:translate-x-1">
-                <p className="text-sm font-medium text-gray-600 transition-colors duration-300 group-hover:text-emerald-600">Finished</p>
-                <p className="text-2xl font-bold text-gray-900 transition-all duration-300 group-hover:text-emerald-700 group-hover:scale-110" data-testid="stat-finished-tasks">{finishedTasks.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Progress Bar and Members */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-4 mb-6">
-        <Card className="group transition-all duration-300 hover:shadow-2xl hover:shadow-blue-500/10 hover:-translate-y-1 animate-fade-in-up" style={{animationDelay: '1s'}}>
-          <CardHeader>
-            <CardTitle className="transition-colors duration-300 group-hover:text-blue-600">Project Progress</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="mb-2 flex justify-between items-center">
-              <span className="text-sm text-gray-600 transition-colors duration-300 group-hover:text-gray-700">Overall Completion</span>
-              <span className="text-sm font-medium text-gray-900 transition-all duration-300 group-hover:text-blue-600 group-hover:scale-110">{Math.round(progress)}%</span>
-            </div>
-            <div className="w-full bg-gray-200 rounded-full h-3 transition-all duration-300 group-hover:bg-gray-300">
-              <div
-                className="bg-primary-blue h-3 rounded-full transition-all duration-500 group-hover:bg-blue-600"
-                style={{ width: `${progress}%` }}
-                data-testid="progress-bar-overall"
-              />
-            </div>
-          </CardContent>
-        </Card>
-        
-        <ProjectMembers 
-          projectId={id!}
-          isOwner={true} // TODO: Determinar si el usuario actual es owner
-        />
-      </div>
-
-      {/* Project Quick Notes, Attachments, Today's Focus, and Chat */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6 mb-6">
-        {/* Quick Notes */}
-        <ProjectQuickNotes 
-          projectId={id!} 
-          projectName={project?.name || "Project"}
-          projectOwnerId={project?.userId}
-        />
-        
-        {/* Project Attachments */}
-        <AttachmentList entityType="project" entityId={id!} />
-        
-        {/* Today's Focus */}
-        <TodaysFocus projectId={id!} />
-
-        {/* Project Chat */}
-        <div className="h-[500px]">
-          <ProjectChat 
-            projectId={id!} 
-            projectName={project?.name}
-            currentUserId={session?.user?.id}
-          />
-        </div>
-      </div>
-      
-      {/* Task Calendar - Only show if enabled */}
-      {/* HIDDEN: Calendar in development */}
-      {false && Boolean(project?.scheduleEnabled) && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          <TaskCalendar projectId={id!} />
-        </div>
-      )}
-      
-      {/* Kanban Board */}
-      <Card id="kanban-section" className="scroll-mt-20 group transition-all duration-300 hover:shadow-2xl hover:shadow-purple-500/10 hover:-translate-y-1 animate-fade-in-up bg-gradient-to-br from-gray-50 to-gray-100/50" style={{animationDelay: '0.5s'}}>
-        <CardHeader className="pb-4">
-          <CardTitle className="text-2xl font-bold flex items-center gap-2 transition-all duration-300 group-hover:text-purple-600">
-            <div className="h-8 w-1 bg-gradient-to-b from-purple-500 to-purple-600 rounded-full transition-all duration-300 group-hover:h-10 group-hover:shadow-lg group-hover:shadow-purple-500/50"></div>
-            Task Board
-          </CardTitle>
-          <p className="text-sm text-gray-500 mt-1 ml-4">Organize and track your project tasks</p>
-        </CardHeader>
-        
-        <CardContent className="pt-0">
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 min-h-96">
-        <KanbanColumn
-          title="Wishlist"
-          status="wishlist"
-          tasks={wishlistTasks}
-          projects={[project]}
-          count={wishlistTasks.length}
-          color="slate"
-          allTasks={projectTasks}
-          onCreateTask={(defaultStatus) => { setDefaultStatusUi(defaultStatus as UiStatus); setShowCreateTask(true); }}
-        />
-        <KanbanColumn
-          title="To-Do"
-          status="todo"
-          tasks={todoTasks}
-          projects={[project]}
-          count={todoTasks.length}
-          color="amber"
-          allTasks={projectTasks}
-          onCreateTask={(defaultStatus) => { setDefaultStatusUi(defaultStatus as UiStatus); setShowCreateTask(true); }}
-        />
-        <KanbanColumn
-          title="In Process"
-          status="in-process"
-          tasks={inProcessTasks}
-          projects={[project]}
-          count={inProcessTasks.length}
-          color="purple"
-          allTasks={projectTasks}
-          onCreateTask={(defaultStatus) => { setDefaultStatusUi(defaultStatus as UiStatus); setShowCreateTask(true); }}
-        />
-        <KanbanColumn
-          title="Finished"
-          status="finished"
-          tasks={finishedTasks}
-          projects={[project]}
-          count={finishedTasks.length}
-          color="emerald"
-          allTasks={projectTasks}
-          onCreateTask={(defaultStatus) => { setDefaultStatusUi(defaultStatus as UiStatus); setShowCreateTask(true); }}
-        />
+        {/* ===== BOARD TAB ===== */}
+        <TabsContent value="board">
+          {/* Stat cards */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+            <Card className="group cursor-pointer hover:shadow-md transition-all" onClick={() => scrollToKanban('wishlist')}>
+              <CardContent className="p-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center">
+                    <Folder className="text-purple-600 h-3.5 w-3.5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-medium text-gray-500">Wishlist</p>
+                    <p className="text-lg font-bold text-gray-900" data-testid="stat-wishlist-tasks">{wishlistTasks.length}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="group cursor-pointer hover:shadow-md transition-all" onClick={() => scrollToKanban('todo')}>
+              <CardContent className="p-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
+                    <Clock className="text-slate-600 h-3.5 w-3.5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-medium text-gray-500">To-Do</p>
+                    <p className="text-lg font-bold text-gray-900" data-testid="stat-todo-tasks">{todoTasks.length}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="group cursor-pointer hover:shadow-md transition-all" onClick={() => scrollToKanban('in-process')}>
+              <CardContent className="p-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 bg-amber-100 rounded-lg flex items-center justify-center">
+                    <Clock className="text-amber-600 h-3.5 w-3.5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-medium text-gray-500">In Process</p>
+                    <p className="text-lg font-bold text-gray-900" data-testid="stat-inprocess-tasks">{inProcessTasks.length}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="group cursor-pointer hover:shadow-md transition-all" onClick={() => scrollToKanban('review')}>
+              <CardContent className="p-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 bg-cyan-100 rounded-lg flex items-center justify-center">
+                    <Eye className="text-cyan-600 h-3.5 w-3.5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-medium text-gray-500">Review</p>
+                    <p className="text-lg font-bold text-gray-900" data-testid="stat-review-tasks">{reviewTasks.length}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="group cursor-pointer hover:shadow-md transition-all" onClick={() => scrollToKanban('finished')}>
+              <CardContent className="p-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 bg-emerald-100 rounded-lg flex items-center justify-center">
+                    <CheckCircle className="text-emerald-600 h-3.5 w-3.5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-medium text-gray-500">Finished</p>
+                    <p className="text-lg font-bold text-gray-900" data-testid="stat-finished-tasks">{finishedTasks.length}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
           </div>
-        </CardContent>
-      </Card>
+
+          {/* Notes, Attachments, Focus - Board tab only */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+            <ProjectQuickNotes projectId={id!} projectName={project?.name || "Project"} projectOwnerId={project?.userId} />
+            <AttachmentList entityType="project" entityId={id!} />
+            <TodaysFocus projectId={id!} />
+          </div>
+
+          {/* Kanban Board */}
+          <div id="kanban-section" className="scroll-mt-20 bg-gradient-to-br from-gray-50 to-gray-100/50 rounded-xl p-4 border">
+            <div className="overflow-x-auto">
+              <div className="flex gap-3 min-h-96 pb-2" style={{ minWidth: "1100px" }}>
+                <KanbanColumn title="Wishlist" status="wishlist" tasks={wishlistTasks} projects={[project]} count={wishlistTasks.length} color="slate" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="To-Do" status="todo" tasks={todoTasks} projects={[project]} count={todoTasks.length} color="amber" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="In Process" status="in-process" tasks={inProcessTasks} projects={[project]} count={inProcessTasks.length} color="purple" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="Review" status="review" tasks={reviewTasks} projects={[project]} count={reviewTasks.length} color="cyan" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="Finished" status="finished" tasks={finishedTasks} projects={[project]} count={finishedTasks.length} color="emerald" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+              </div>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* ===== BACKLOG TAB ===== */}
+        <TabsContent value="backlog">
+          <ProjectBacklog projectId={id!} />
+        </TabsContent>
+
+        {/* ===== SPRINTS TAB ===== */}
+        <TabsContent value="sprints">
+          <ProjectSprints projectId={id!} />
+        </TabsContent>
+      </Tabs>
 
       {/* Create Task Modal */}
       <CreateTaskModal

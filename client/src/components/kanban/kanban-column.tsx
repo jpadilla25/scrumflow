@@ -11,18 +11,18 @@ import type { Task, Project } from "@shared/schema";
 
 interface KanbanColumnProps {
   title: string;
-  /** UI status de la columna: "wishlist" | "todo" | "in-process" | "finished" */
+  /** UI status de la columna: "wishlist" | "todo" | "in-process" | "review" | "finished" */
   status: string;
-  /** Las tasks llegan con status de DB: "wishlist" | "todo" | "in_progress" | "done" */
+  /** Las tasks llegan con status de DB: "wishlist" | "todo" | "in_progress" | "review" | "done" */
   tasks: Task[];
   projects: Project[];
   /** Se recalcula localmente; si lo pasas será ignorado para evitar desfasajes. */
   count: number;
-  color: "slate" | "amber" | "emerald" | "purple";
+  color: "slate" | "amber" | "emerald" | "purple" | "cyan";
   /** Pasa SIEMPRE el arreglo completo aquí si puedes (ideal). */
   allTasks?: Task[];
   /** Recibe el status UI por defecto para el modal */
-  onCreateTask?: (defaultStatusUi: "wishlist" | "todo" | "in-process" | "finished") => void;
+  onCreateTask?: (defaultStatusUi: "wishlist" | "todo" | "in-process" | "review" | "finished") => void;
 }
 
 function norm(s: unknown): string {
@@ -30,10 +30,11 @@ function norm(s: unknown): string {
 }
 
 /** UI -> DB (para updates PUT) */
-function uiToDbStatus(s: string): "wishlist" | "todo" | "in_progress" | "done" {
+function uiToDbStatus(s: string): "wishlist" | "todo" | "in_progress" | "review" | "done" {
   const raw = norm(s).replace(/\s+/g, "-");
   if (raw === "wishlist") return "wishlist";
   if (raw === "in-process" || raw === "in_progress") return "in_progress";
+  if (raw === "review") return "review";
   if (raw === "finished" || raw === "done" || raw === "completed" || raw === "complete") return "done";
   return "todo";
 }
@@ -247,12 +248,15 @@ export default function KanbanColumn({
         return { bg: "bg-emerald-50", dotColor: "bg-success-green", badgeColor: "bg-emerald-200 text-emerald-700", plusColor: "text-emerald-500 hover:text-emerald-700", ring: "ring-emerald-300 border-emerald-300" };
       case "purple":
         return { bg: "bg-purple-50", dotColor: "bg-purple-500", badgeColor: "bg-purple-200 text-purple-700", plusColor: "text-purple-500 hover:text-purple-700", ring: "ring-purple-300 border-purple-300" };
+      case "cyan":
+        return { bg: "bg-cyan-50", dotColor: "bg-cyan-500", badgeColor: "bg-cyan-200 text-cyan-700", plusColor: "text-cyan-500 hover:text-cyan-700", ring: "ring-cyan-300 border-cyan-300" };
     }
   })();
 
   const uiCol = norm(status).replace(/\s+/g, "-");
-  const dbTarget: "wishlist" | "todo" | "in_progress" | "done" =
+  const dbTarget: "wishlist" | "todo" | "in_progress" | "review" | "done" =
     uiCol === "in-process" ? "in_progress"
+    : uiCol === "review" ? "review"
     : uiCol === "finished" ? "done"
     : uiCol === "wishlist" ? "wishlist"
     : "todo";
@@ -343,9 +347,9 @@ export default function KanbanColumn({
       />
     
     <div
-      className={`group relative ${styles.bg} rounded-xl p-4 border-2 ${isDragOver ? `ring-4 ${styles.ring} shadow-2xl scale-[1.03] border-blue-300` : "border-transparent"} transition-all duration-200 ease-out hover:shadow-2xl hover:-translate-y-1 animate-fade-in-up flex flex-col`}
+      className={`group relative ${styles.bg} rounded-xl p-3 border-2 ${isDragOver ? `ring-4 ${styles.ring} shadow-2xl scale-[1.02] border-blue-300` : "border-transparent"} transition-all duration-200 ease-out hover:shadow-lg animate-fade-in-up flex flex-col flex-1 min-w-[220px]`}
       data-testid={`kanban-column-${status}`}
-      style={{animationDelay: `${1.4 + (["wishlist", "todo", "in-process", "finished"].indexOf(status) * 0.1)}s`}}
+      style={{animationDelay: `${1.4 + (["wishlist", "todo", "in-process", "review", "finished"].indexOf(status) * 0.1)}s`}}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -356,27 +360,27 @@ export default function KanbanColumn({
           <div className="px-2 py-1 text-xs rounded-md bg-white/90 border shadow-sm transition-opacity duration-150 animate-in fade-in-0 zoom-in-95">Drop to move here</div>
         </div>
       )}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-3">
         <div className="flex items-center space-x-2">
-          <div className={`w-3 h-3 ${styles.dotColor} rounded-full transition-all duration-300 group-hover:scale-125 group-hover:shadow-lg`} />
-          <h3 className="text-lg font-semibold text-gray-900 transition-all duration-300 group-hover:scale-105">{title}</h3>
-          <span className={`${styles.badgeColor} text-xs font-medium px-2 py-1 rounded-full transition-all duration-300 group-hover:scale-110 group-hover:-translate-y-0.5`} data-testid={`text-task-count-${status}`}>
+          <div className={`w-2.5 h-2.5 ${styles.dotColor} rounded-full`} />
+          <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+          <span className={`${styles.badgeColor} text-[10px] font-medium px-1.5 py-0.5 rounded-full`} data-testid={`text-task-count-${status}`}>
             {countLocal}
           </span>
         </div>
         <Button
           variant="ghost"
           size="sm"
-          className={`${styles.plusColor} transition-all duration-300 hover:scale-110 hover:-translate-y-0.5 hover:shadow-md`}
+          className={`${styles.plusColor} h-6 w-6 p-0`}
           onClick={() => onCreateTask?.(status as "wishlist" | "todo" | "in-process" | "finished")}
           data-testid={`button-add-task-${status}`}
         >
-          <Plus className="h-4 w-4 transition-transform duration-300 hover:rotate-90" />
+          <Plus className="h-3.5 w-3.5" />
         </Button>
       </div>
 
       <div
-        className="space-y-3 min-h-[400px] flex-grow transition-all duration-200 pt-2"
+        className="space-y-2 min-h-[200px] flex-grow transition-all duration-200"
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -384,7 +388,7 @@ export default function KanbanColumn({
         data-testid={`drop-zone-${status}`}
       >
         {tasksForThisColumn.length === 0 ? (
-          <div className="text-center py-8 animate-fade-in-up pointer-events-none" style={{animationDelay: `${1.6 + (["wishlist", "todo", "in-process", "finished"].indexOf(status) * 0.1)}s`}}>
+          <div className="text-center py-8 animate-fade-in-up pointer-events-none" style={{animationDelay: `${1.6 + (["wishlist", "todo", "in-process", "review", "finished"].indexOf(status) * 0.1)}s`}}>
             <div className={`w-12 h-12 ${styles.dotColor} rounded-full mx-auto mb-3 opacity-20 transition-all duration-300 hover:opacity-40 hover:scale-110`}></div>
             <p className="text-gray-400 text-sm transition-colors duration-300 hover:text-gray-500">No tasks</p>
           </div>

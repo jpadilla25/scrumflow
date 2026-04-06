@@ -2,6 +2,19 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import type { IStorage } from "../storage";
 
+// Type assertion for session user
+interface SessionUser {
+  id: string;
+  username: string;
+  role: string;
+}
+
+interface RequestWithUser extends Request {
+  session: Request['session'] & {
+    user?: SessionUser;
+  };
+}
+
 const sendMessageSchema = z.object({
   projectId: z.string(),
   message: z.string().min(1).max(5000),
@@ -12,13 +25,165 @@ const updateMessageSchema = z.object({
 });
 
 export function registerChatRoutes(app: Express, storage: IStorage) {
-  // Get messages for a project
-  app.get("/api/chat/:projectId", async (req: Request, res: Response) => {
+  // ========== DIRECT MESSAGES (1-to-1 Chat) ==========
+  
+  // Get list of all users (for starting new conversations)
+  app.get("/api/chat/users", async (req, res: Response) => {
     try {
-      const { projectId } = req.params;
-      const limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+      const request = req as RequestWithUser;
 
-      if (!req.session?.user?.id) {
+      if (!request.session?.user?.id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const allUsers = await storage.getAllUsers();
+      // Filter out the current user
+      const users = allUsers
+        .filter(u => u.id !== request.session.user!.id)
+        .map(u => ({
+          id: u.id,
+          username: u.username,
+          full_name: u.full_name,
+        }));
+      
+      res.json(users);
+    } catch (error) {
+      console.error("Error fetching users:", error);
+      res.status(500).json({ error: "Failed to fetch users" });
+    }
+  });
+  
+  // Get list of conversations
+  app.get("/api/chat/conversations", async (req, res: Response) => {
+    try {
+      const request = req as RequestWithUser;
+
+      if (!request.session?.user?.id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const conversations = await storage.getConversations(request.session.user.id);
+      res.json(conversations);
+    } catch (error) {
+      console.error("Error fetching conversations:", error);
+      res.status(500).json({ error: "Failed to fetch conversations" });
+    }
+  });
+
+  // Get direct messages with a specific user
+  app.get("/api/chat/direct/:userId", async (req, res: Response) => {
+    try {
+      const request = req as RequestWithUser;
+      const { userId } = request.params;
+      const limit = request.query.limit ? parseInt(request.query.limit as string) : 100;
+
+      if (!request.session?.user?.id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const messages = await storage.getDirectMessages(request.session.user.id, userId, limit);
+      
+      // Mark messages as read
+      await storage.markMessagesAsRead(request.session.user.id, userId);
+      
+      res.json(messages);
+    } catch (error) {
+      console.error("Error fetching direct messages:", error);
+      res.status(500).json({ error: "Failed to fetch messages" });
+    }
+  });
+
+  // Send a direct message
+  app.post("/api/chat/direct/:userId", async (req, res: Response) => {
+    try {
+      const request = req as RequestWithUser;
+      const { userId: receiverId } = request.params;
+      const parsed = z.object({ message: z.string().min(1).max(5000) }).parse(request.body);
+
+      if (!request.session?.user?.id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const message = await storage.createDirectMessage({
+        senderId: request.session.user.id,
+        receiverId,
+        message: parsed.message,
+      });
+
+      res.status(201).json(message);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      console.error("Error sending direct message:", error);
+      res.status(500).json({ error: "Failed to send message" });
+    }
+  });
+
+  // Update a direct message
+  app.put("/api/chat/direct/message/:messageId", async (req, res: Response) => {
+    try {
+      const request = req as RequestWithUser;
+      const { messageId } = request.params;
+      const parsed = updateMessageSchema.parse(request.body);
+
+      if (!request.session?.user?.id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const updated = await storage.updateDirectMessage(messageId, parsed.message);
+      
+      if (!updated) {
+        return res.status(404).json({ error: "Message not found" });
+      }
+
+      // Verify ownership
+      if (updated.senderId !== request.session.user.id) {
+        return res.status(403).json({ error: "Can only edit your own messages" });
+      }
+
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      console.error("Error updating direct message:", error);
+      res.status(500).json({ error: "Failed to update message" });
+    }
+  });
+
+  // Delete a direct message
+  app.delete("/api/chat/direct/message/:messageId", async (req, res: Response) => {
+    try {
+      const request = req as RequestWithUser;
+      const { messageId } = request.params;
+
+      if (!request.session?.user?.id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const deleted = await storage.deleteDirectMessage(messageId);
+      if (deleted) {
+        res.json({ success: true });
+      } else {
+        res.status(404).json({ error: "Message not found" });
+      }
+    } catch (error) {
+      console.error("Error deleting direct message:", error);
+      res.status(500).json({ error: "Failed to delete message" });
+    }
+  });
+
+  // ========== PROJECT CHAT ==========
+  
+  // Get messages for a project
+  app.get("/api/chat/:projectId", async (req, res: Response) => {
+    try {
+      const request = req as RequestWithUser;
+      const { projectId } = request.params;
+      const limit = request.query.limit ? parseInt(request.query.limit as string) : 100;
+
+      if (!request.session?.user?.id) {
         return res.status(401).json({ error: "Unauthorized" });
       }
 
@@ -29,8 +194,8 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
       }
 
       const members = await storage.getProjectMembers(projectId);
-      const isMember = members.some(m => m.userId === req.session.user!.id);
-      const isOwner = project.userId === req.session.user!.id;
+      const isMember = members.some(m => m.userId === request.session.user!.id);
+      const isOwner = project.userId === request.session.user!.id;
 
       if (!isOwner && !isMember) {
         return res.status(403).json({ error: "Access denied" });
@@ -45,12 +210,13 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
   });
 
   // Send a message
-  app.post("/api/chat/:projectId", async (req: Request, res: Response) => {
+  app.post("/api/chat/:projectId", async (req, res: Response) => {
     try {
-      const { projectId } = req.params;
-      const parsed = sendMessageSchema.parse({ ...req.body, projectId });
+      const request = req as RequestWithUser;
+      const { projectId } = request.params;
+      const parsed = sendMessageSchema.parse({ ...request.body, projectId });
 
-      if (!req.session?.user?.id) {
+      if (!request.session?.user?.id) {
         return res.status(401).json({ error: "Unauthorized" });
       }
 
@@ -61,8 +227,8 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
       }
 
       const members = await storage.getProjectMembers(projectId);
-      const isMember = members.some(m => m.userId === req.session.user!.id);
-      const isOwner = project.userId === req.session.user!.id;
+      const isMember = members.some(m => m.userId === request.session.user!.id);
+      const isOwner = project.userId === request.session.user!.id;
 
       if (!isOwner && !isMember) {
         return res.status(403).json({ error: "Access denied" });
@@ -71,7 +237,7 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
       const message = await storage.createProjectMessage({
         projectId: parsed.projectId,
         message: parsed.message,
-        userId: req.session.user.id,
+        userId: request.session.user.id,
       });
 
       res.status(201).json(message);
@@ -85,12 +251,13 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
   });
 
   // Update a message
-  app.put("/api/chat/message/:messageId", async (req: Request, res: Response) => {
+  app.put("/api/chat/message/:messageId", async (req, res: Response) => {
     try {
-      const { messageId } = req.params;
-      const parsed = updateMessageSchema.parse(req.body);
+      const request = req as RequestWithUser;
+      const { messageId } = request.params;
+      const parsed = updateMessageSchema.parse(request.body);
 
-      if (!req.session?.user?.id) {
+      if (!request.session?.user?.id) {
         return res.status(401).json({ error: "Unauthorized" });
       }
 
@@ -102,7 +269,7 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
         return res.status(404).json({ error: "Message not found" });
       }
 
-      if (message.userId !== req.session.user.id) {
+      if (message.userId !== request.session.user.id) {
         return res.status(403).json({ error: "Can only edit your own messages" });
       }
 
@@ -118,11 +285,12 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
   });
 
   // Delete a message
-  app.delete("/api/chat/message/:messageId", async (req: Request, res: Response) => {
+  app.delete("/api/chat/message/:messageId", async (req, res: Response) => {
     try {
-      const { messageId } = req.params;
+      const request = req as RequestWithUser;
+      const { messageId } = request.params;
 
-      if (!req.session?.user?.id) {
+      if (!request.session?.user?.id) {
         return res.status(401).json({ error: "Unauthorized" });
       }
 
@@ -134,7 +302,7 @@ export function registerChatRoutes(app: Express, storage: IStorage) {
         return res.status(404).json({ error: "Message not found" });
       }
 
-      if (message.userId !== req.session.user.id) {
+      if (message.userId !== request.session.user.id) {
         return res.status(403).json({ error: "Can only delete your own messages" });
       }
 

@@ -11,11 +11,16 @@ import Projects from "@/pages/projects";
 import ProjectDetail from "@/pages/project-detail";
 import Wishlist from "@/pages/wishlist";
 import Kanban from "@/pages/kanban";
+import ChatsPage from "@/pages/chats";
 import UserManagementPage from "@/pages/user-management";
 import NotFound from "@/pages/not-found";
 import LoginPage from "@/pages/login";
+import Sprints from "@/pages/sprints";
+import BacklogPage from "@/pages/backlog";
+// import FloatingChat from "@/components/chat/floating-chat";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { SidebarProvider, useSidebar } from "@/hooks/use-sidebar";
 
 /** Consulta de sesión con persistencia automática */
 function useSession() {
@@ -158,9 +163,24 @@ function Router() {
           <Kanban />
         </AuthGate>
       )} />
+      <Route path="/chats" component={() => (
+        <AuthGate>
+          <ChatsPage />
+        </AuthGate>
+      )} />
       <Route path="/admin/users" component={() => (
         <AuthGate>
           <UserManagementPage />
+        </AuthGate>
+      )} />
+      <Route path="/sprints" component={() => (
+        <AuthGate>
+          <Sprints />
+        </AuthGate>
+      )} />
+      <Route path="/backlog" component={() => (
+        <AuthGate>
+          <BacklogPage />
         </AuthGate>
       )} />
 
@@ -170,22 +190,32 @@ function Router() {
   );
 }
 
-function App() {
+function AppShell() {
   const [location] = useLocation();
-  const hideChrome = location === "/login"; // oculta Sidebar en login (ajusta si agregas /signup)
+  const hideChrome = location === "/login";
+  const { collapsed } = useSidebar();
 
   return (
+    <TooltipProvider>
+      <Splash />
+      <div className="min-h-screen flex bg-slate-50">
+        {!hideChrome && <Sidebar />}
+        <main className={hideChrome ? "flex-1" : `flex-1 transition-all duration-300 ${collapsed ? "lg:ml-16" : "lg:ml-64"}`}>
+          <Router />
+        </main>
+      </div>
+      {/* Chat hidden for now */}
+      <Toaster />
+    </TooltipProvider>
+  );
+}
+
+function App() {
+  return (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Splash /> {/* appears on launch, fades out automatically */}
-        <div className="min-h-screen flex bg-slate-50">
-          {!hideChrome && <Sidebar />}
-          <main className={hideChrome ? "flex-1" : "flex-1 lg:ml-64"}>
-            <Router />
-          </main>
-        </div>
-        <Toaster />
-      </TooltipProvider>
+      <SidebarProvider>
+        <AppShell />
+      </SidebarProvider>
     </QueryClientProvider>
   );
 }
