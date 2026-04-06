@@ -7,11 +7,14 @@ import {
   insertWishlistItemSchema,
   insertReminderSchema,
   insertQuickNoteSchema,
+  insertSprintSchema,
+  insertSprintTaskSchema,
 } from "@shared/schema";
 import { ZodError, z } from "zod";
 import notificationsRouter, { createNotification } from "./routes/notifications";
 import scheduledTasksRouter from "./routes/scheduled-tasks";
 import { registerAttachmentRoutes } from "./routes/attachments";
+import { registerChatRoutes } from "./routes/chat";
 
 /** Respuesta estándar para errores de Zod */
 function zodReply(res: Response, error: unknown) {
@@ -22,7 +25,7 @@ function zodReply(res: Response, error: unknown) {
 }
 
 /** Normaliza status a los valores del ENUM de DB */
-type DbStatus = "wishlist" | "todo" | "in_progress" | "done";
+type DbStatus = "wishlist" | "todo" | "in_progress" | "review" | "done";
 function normalizeStatus(input: unknown): DbStatus {
   if (input == null) return "todo";
   const s = String(input).trim().toLowerCase();
@@ -34,6 +37,11 @@ function normalizeStatus(input: unknown): DbStatus {
   // in_progress
   if (compact === "inprogress" || compact === "inprocess" || compact === "doing" || compact === "wip") {
     return "in_progress";
+  }
+
+  // review
+  if (compact === "review" || compact === "inreview" || compact === "reviewing") {
+    return "review";
   }
 
   // done
@@ -753,7 +761,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         focusUserId: focusUserId || null,
         focusDate: focusUserId ? new Date().toISOString().split('T')[0] : null,
         created_by_admin_id: isAdminCreation ? user.id : null,
-        created_by_admin_username: isAdminCreation ? user.username : null
+        created_by_admin_username: isAdminCreation ? user.username : null,
+        parentTaskId: body.parentTaskId || null,
+        difficulty: body.difficulty || 'medium',
+        type: body.type || 'task',
+        storyPoints: body.storyPoints ?? null,
       };
 
       // 🔎 LOG: Qué llegó y qué guardamos
@@ -1020,6 +1032,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                   wishlist: "WISHLIST",
                   todo: "TODO",
                   in_progress: "IN PROGRESS",
+                  review: "REVIEW",
                   done: "DONE"
                 };
                 const notificationMessage = `${updatedBy.username} moved "${task.title}" from ${statusMap[existingTask.status]} to ${statusMap[task.status]}`;
@@ -1542,6 +1555,170 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // -------- Attachments --------
   registerAttachmentRoutes(app, storage);
+
+  // -------- Chat --------
+  registerChatRoutes(app, storage);
+
+  // -------- Sub-tasks --------
+  app.get("/api/tasks/:id/subtasks", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const subtasks = await storage.getSubTasks(req.params.id);
+      res.json(subtasks);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/tasks/:id/subtask-count", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const count = await storage.getSubTaskCount(req.params.id);
+      res.json(count);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Batch sub-task counts for multiple parent tasks
+  app.post("/api/tasks/subtask-counts", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const { parentTaskIds } = req.body;
+      if (!Array.isArray(parentTaskIds)) return res.status(400).json({ message: "parentTaskIds must be an array" });
+      const counts = await storage.getSubTaskCountsBatch(parentTaskIds);
+      res.json(counts);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // -------- Sprints --------
+  app.get("/api/projects/:projectId/sprints", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const sprints = await storage.getSprints(req.params.projectId);
+      res.json(sprints);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/projects/:projectId/sprints/active", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const sprint = await storage.getActiveSprint(req.params.projectId);
+      res.json(sprint ?? null);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/sprints/:id", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const sprint = await storage.getSprint(req.params.id);
+      if (!sprint) return res.status(404).json({ message: "Sprint not found" });
+      res.json(sprint);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/projects/:projectId/sprints", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+
+      const body = { ...req.body, projectId: req.params.projectId, createdBy: user.id };
+      const validated = insertSprintSchema.parse(body);
+      const sprint = await storage.createSprint({ ...validated, createdBy: user.id });
+      res.status(201).json(sprint);
+    } catch (error) {
+      if (!zodReply(res, error)) next(error);
+    }
+  });
+
+  app.put("/api/sprints/:id", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+
+      const validated = insertSprintSchema.partial().parse(req.body);
+      const sprint = await storage.updateSprint(req.params.id, validated);
+      if (!sprint) return res.status(404).json({ message: "Sprint not found" });
+      res.json(sprint);
+    } catch (error) {
+      if (!zodReply(res, error)) next(error);
+    }
+  });
+
+  app.delete("/api/sprints/:id", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const success = await storage.deleteSprint(req.params.id);
+      if (!success) return res.status(404).json({ message: "Sprint not found" });
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // -------- Sprint Tasks --------
+  app.get("/api/sprints/:sprintId/tasks", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const tasks = await storage.getSprintTasks(req.params.sprintId);
+      res.json(tasks);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/sprints/:sprintId/tasks", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const { taskId } = req.body;
+      if (!taskId) return res.status(400).json({ message: "taskId is required" });
+      const sprintTask = await storage.addTaskToSprint(req.params.sprintId, taskId, user.id);
+      res.status(201).json(sprintTask);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/sprints/:sprintId/tasks/:taskId", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const success = await storage.removeTaskFromSprint(req.params.sprintId, req.params.taskId);
+      if (!success) return res.status(404).json({ message: "Task not in sprint" });
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // -------- Backlog --------
+  app.get("/api/projects/:projectId/backlog", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const tasks = await storage.getBacklogTasks(req.params.projectId, user.id);
+      res.json(tasks);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   const httpServer = createServer(app);
   return httpServer;

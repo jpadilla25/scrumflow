@@ -16,7 +16,15 @@ import type {
   QuickNote, 
   InsertQuickNote,
   Attachment,
-  InsertAttachment
+  InsertAttachment,
+  ProjectMessage,
+  InsertProjectMessage,
+  DirectMessage,
+  InsertDirectMessage,
+  Sprint,
+  InsertSprint,
+  SprintTask,
+  InsertSprintTask
 } from "@shared/schema";
 
 export interface User {
@@ -98,9 +106,45 @@ export interface IStorage {
   getAttachment(id: string): Promise<Attachment | undefined>;
   createAttachment(attachment: InsertAttachment & { uploadedBy: string }): Promise<Attachment>;
   deleteAttachment(id: string): Promise<boolean>;
+
+  // Project Messages (Chat)
+  getProjectMessages(projectId: string, limit?: number): Promise<ProjectMessage[]>;
+  createProjectMessage(message: InsertProjectMessage & { userId: string }): Promise<ProjectMessage>;
+  updateProjectMessage(id: string, message: string): Promise<ProjectMessage | undefined>;
+  deleteProjectMessage(id: string): Promise<boolean>;
+
+  // Direct Messages (1-to-1 Chat)
+  getDirectMessages(userId1: string, userId2: string, limit?: number): Promise<DirectMessage[]>;
+  createDirectMessage(message: InsertDirectMessage & { senderId: string }): Promise<DirectMessage>;
+  updateDirectMessage(id: string, message: string): Promise<DirectMessage | undefined>;
+  deleteDirectMessage(id: string): Promise<boolean>;
+  getConversations(userId: string): Promise<Array<{ userId: string; username: string; full_name: string; lastMessage: string; lastMessageAt: Date; unreadCount: number }>>;
+  markMessagesAsRead(userId: string, otherUserId: string): Promise<void>;
+
+  // Sub-tasks
+  getSubTasks(parentTaskId: string): Promise<Task[]>;
+  getSubTaskCount(parentTaskId: string): Promise<{ total: number; completed: number }>;
+  getSubTaskCountsBatch(parentTaskIds: string[]): Promise<Record<string, { total: number; completed: number }>>;
+
+  // Sprints
+  getSprints(projectId: string): Promise<Sprint[]>;
+  getSprint(id: string): Promise<Sprint | undefined>;
+  getActiveSprint(projectId: string): Promise<Sprint | undefined>;
+  createSprint(sprint: InsertSprint & { createdBy: string }): Promise<Sprint>;
+  updateSprint(id: string, updates: Partial<InsertSprint>): Promise<Sprint | undefined>;
+  deleteSprint(id: string): Promise<boolean>;
+
+  // Sprint Tasks
+  getSprintTasks(sprintId: string): Promise<Task[]>;
+  addTaskToSprint(sprintId: string, taskId: string, addedBy: string): Promise<SprintTask>;
+  removeTaskFromSprint(sprintId: string, taskId: string): Promise<boolean>;
+  getTaskSprintId(taskId: string): Promise<string | null>;
+
+  // Backlog
+  getBacklogTasks(projectId: string, userId?: string): Promise<Task[]>;
 }
 
-type DbStatus = "wishlist" | "todo" | "in_progress" | "done";
+type DbStatus = "wishlist" | "todo" | "in_progress" | "review" | "done";
 function normalizeStatus(input: unknown): DbStatus {
   if (input == null) return "todo";
   const raw = String(input).trim().toLowerCase();
@@ -111,6 +155,9 @@ function normalizeStatus(input: unknown): DbStatus {
 
   // in_progress
   if (compact === "inprogress" || compact === "doing" || compact === "wip") return "in_progress";
+
+  // review
+  if (compact === "review" || compact === "inreview" || compact === "reviewing") return "review";
 
   // done
   if (compact === "done" || compact === "finished" || compact === "complete" || compact === "completed" || compact === "resolved" || compact === "closed")
@@ -513,6 +560,7 @@ export class MariaStorage implements IStorage {
       const [rows] = await this.pool.query(
         `SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, 
                 t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
+                t.type, t.story_points as storyPoints, t.difficulty, t.parent_task_id as parentTaskId,
                 u.username as assigned_to_username, u.full_name as assigned_to_full_name
          FROM tasks t
          LEFT JOIN users u ON t.assigned_to = u.id
@@ -525,9 +573,9 @@ export class MariaStorage implements IStorage {
       // Obtener tareas propias del usuario
       const [ownTasks] = await this.pool.query(`
         SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-               t.order_index AS orderIndex, t.due_date as dueDate, t.importance,
+               t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
                t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
-               t.completion_notes as completionNotes,
+               t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
                u.username as created_by_username, u.full_name as created_by_full_name,
                assigned_user.username as assigned_to_username, assigned_user.full_name as assigned_to_full_name
         FROM tasks t
@@ -540,9 +588,9 @@ export class MariaStorage implements IStorage {
       // Obtener tareas de proyectos donde es owner
       const [ownerTasks] = await this.pool.query(`
         SELECT DISTINCT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-               t.order_index AS orderIndex, t.due_date as dueDate, t.importance,
+               t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
                t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
-               t.completion_notes as completionNotes,
+               t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
                u.username as created_by_username, u.full_name as created_by_full_name,
                assigned_user.username as assigned_to_username, assigned_user.full_name as assigned_to_full_name
         FROM tasks t
@@ -556,9 +604,9 @@ export class MariaStorage implements IStorage {
       // Obtener tareas de proyectos donde es miembro
       const [memberTasks] = await this.pool.query(`
         SELECT DISTINCT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-               t.order_index AS orderIndex, t.due_date as dueDate, t.importance,
+               t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
                t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
-               t.completion_notes as completionNotes,
+               t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
                u.username as created_by_username, u.full_name as created_by_full_name,
                assigned_user.username as assigned_to_username, assigned_user.full_name as assigned_to_full_name
         FROM tasks t
@@ -582,7 +630,7 @@ export class MariaStorage implements IStorage {
     const [rows] = await this.pool.query(
       `SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, 
               t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-              t.order_index AS orderIndex,
+              t.order_index AS orderIndex, t.type, t.story_points as storyPoints, t.difficulty, t.parent_task_id as parentTaskId,
               u.username as assigned_to_username, u.full_name as assigned_to_full_name
        FROM tasks t
        LEFT JOIN users u ON t.assigned_to = u.id
@@ -597,9 +645,9 @@ export class MariaStorage implements IStorage {
       const [rows] = await this.pool.query(
         `SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, 
                 t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-                t.order_index AS orderIndex, t.due_date as dueDate, t.importance,
+                t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
                 t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
-                t.completion_notes as completionNotes,
+                t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
                 u.username as assigned_to_username, u.full_name as assigned_to_full_name
          FROM tasks t
          LEFT JOIN users u ON t.assigned_to = u.id
@@ -621,9 +669,9 @@ export class MariaStorage implements IStorage {
       // Si tiene acceso, devolver todas las tareas del proyecto
       const [rows] = await this.pool.query(`
         SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-               t.order_index AS orderIndex, t.due_date as dueDate, t.importance,
+               t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
                t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
-               t.completion_notes as completionNotes,
+               t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
                u.username as created_by_username, u.full_name as created_by_full_name,
                assigned_user.username as assigned_to_username, assigned_user.full_name as assigned_to_full_name
         FROM tasks t
@@ -639,7 +687,7 @@ export class MariaStorage implements IStorage {
     const [rows] = await this.pool.query(
       `SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, 
               t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-              t.order_index AS orderIndex,
+              t.order_index AS orderIndex, t.type, t.story_points as storyPoints, t.difficulty, t.parent_task_id as parentTaskId,
               u.username as assigned_to_username, u.full_name as assigned_to_full_name
        FROM tasks t
        LEFT JOIN users u ON t.assigned_to = u.id
@@ -654,9 +702,9 @@ export class MariaStorage implements IStorage {
     const [rows] = await this.pool.query(
       `SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt, 
               t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
-              t.order_index AS orderIndex, t.due_date as dueDate, t.importance,
+              t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
               t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
-              t.completion_notes as completionNotes,
+              t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
               u.username as assigned_to_username, u.full_name as assigned_to_full_name
        FROM tasks t
        LEFT JOIN users u ON t.assigned_to = u.id
@@ -669,7 +717,7 @@ export class MariaStorage implements IStorage {
     return item ? { ...item, projectId: item.projectId ?? null } : undefined;
   }
 
-  async createTask(insertTask: InsertTask & { userId?: string; created_by_admin_id?: string; created_by_admin_username?: string; assignedTo?: string; focusToday?: number; focusUserId?: string; focusDate?: string }): Promise<Task> {
+  async createTask(insertTask: InsertTask & { userId?: string; created_by_admin_id?: string; created_by_admin_username?: string; assignedTo?: string; focusToday?: number; focusUserId?: string; focusDate?: string; parentTaskId?: string; difficulty?: string; type?: string; storyPoints?: number }): Promise<Task> {
     const id = randomUUID();
     const projectId = insertTask.projectId ?? null;
     const status = normalizeStatus(insertTask.status);
@@ -685,12 +733,14 @@ export class MariaStorage implements IStorage {
     }
 
     await this.pool.execute(
-      "INSERT INTO tasks (id, title, description, status, projectId, userId, created_by_admin_id, created_by_admin_username, assigned_to, order_index, focus_today, focus_user_id, focus_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tasks (id, title, description, status, type, story_points, projectId, userId, created_by_admin_id, created_by_admin_username, assigned_to, order_index, focus_today, focus_user_id, focus_date, parent_task_id, difficulty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         id, 
         insertTask.title, 
         insertTask.description ?? null, 
         status, 
+        insertTask.type ?? 'task',
+        insertTask.storyPoints ?? null,
         projectId, 
         insertTask.userId,
         insertTask.created_by_admin_id ?? null,
@@ -699,7 +749,9 @@ export class MariaStorage implements IStorage {
         orderIndex,
         insertTask.focusToday ?? 0,
         insertTask.focusUserId ?? null,
-        insertTask.focusDate ?? null
+        insertTask.focusDate ?? null,
+        insertTask.parentTaskId ?? null,
+        insertTask.difficulty ?? 'medium'
       ]
     );
     const created = await this.getTask(id);
@@ -730,6 +782,10 @@ export class MariaStorage implements IStorage {
     const hasDueDate = Object.prototype.hasOwnProperty.call(updates, "dueDate");
     const hasImportance = Object.prototype.hasOwnProperty.call(updates, "importance");
     const hasCompletionNotes = Object.prototype.hasOwnProperty.call(updates, "completionNotes");
+    const hasDifficulty = Object.prototype.hasOwnProperty.call(updates, "difficulty");
+    const hasParentTaskId = Object.prototype.hasOwnProperty.call(updates, "parentTaskId");
+    const hasType = Object.prototype.hasOwnProperty.call(updates, "type");
+    const hasStoryPoints = Object.prototype.hasOwnProperty.call(updates, "storyPoints");
     
     let computedOrderIndex: number | null | undefined = undefined;
 
@@ -780,6 +836,22 @@ export class MariaStorage implements IStorage {
     if (hasCompletionNotes) {
       sql += ", completion_notes = ?";
       params.push((updates as any).completionNotes ?? null);
+    }
+    if (hasDifficulty) {
+      sql += ", difficulty = ?";
+      params.push((updates as any).difficulty ?? 'medium');
+    }
+    if (hasParentTaskId) {
+      sql += ", parent_task_id = ?";
+      params.push((updates as any).parentTaskId ?? null);
+    }
+    if (hasType) {
+      sql += ", type = ?";
+      params.push((updates as any).type ?? 'task');
+    }
+    if (hasStoryPoints) {
+      sql += ", story_points = ?";
+      params.push((updates as any).storyPoints ?? null);
     }
     
     sql += " WHERE id = ?";
@@ -1696,6 +1768,382 @@ export class MariaStorage implements IStorage {
   async deleteAttachment(id: string): Promise<boolean> {
     const [result] = await this.pool.execute("DELETE FROM attachments WHERE id = ?", [id]);
     return (result as any).affectedRows > 0;
+  }
+
+  // Project Messages (Chat)
+  async getProjectMessages(projectId: string, limit: number = 100): Promise<ProjectMessage[]> {
+    const [rows] = await this.pool.execute(
+      `SELECT pm.*, u.username, u.full_name
+       FROM project_messages pm
+       JOIN users u ON pm.user_id = u.id
+       WHERE pm.project_id = ?
+       ORDER BY pm.created_at DESC
+       LIMIT ?`,
+      [projectId, limit]
+    );
+    return (rows as any[]).reverse(); // Reverse to show oldest first
+  }
+
+  async createProjectMessage(message: InsertProjectMessage & { userId: string }): Promise<ProjectMessage> {
+    const id = randomUUID();
+    const now = new Date();
+    
+    await this.pool.execute(
+      `INSERT INTO project_messages (id, project_id, user_id, message, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [id, message.projectId, message.userId, message.message, now]
+    );
+
+    const [rows] = await this.pool.execute(
+      `SELECT pm.*, u.username, u.full_name
+       FROM project_messages pm
+       JOIN users u ON pm.user_id = u.id
+       WHERE pm.id = ?`,
+      [id]
+    );
+    
+    return (rows as any[])[0];
+  }
+
+  async updateProjectMessage(id: string, message: string): Promise<ProjectMessage | undefined> {
+    const now = new Date();
+    
+    await this.pool.execute(
+      `UPDATE project_messages 
+       SET message = ?, edited = 1, edited_at = ?
+       WHERE id = ?`,
+      [message, now, id]
+    );
+
+    const [rows] = await this.pool.execute(
+      `SELECT pm.*, u.username, u.full_name
+       FROM project_messages pm
+       JOIN users u ON pm.user_id = u.id
+       WHERE pm.id = ?`,
+      [id]
+    );
+    
+    return (rows as any[])[0];
+  }
+
+  async deleteProjectMessage(id: string): Promise<boolean> {
+    const [result] = await this.pool.execute("DELETE FROM project_messages WHERE id = ?", [id]);
+    return (result as any).affectedRows > 0;
+  }
+
+  // Direct Messages (1-to-1 Chat)
+  async getDirectMessages(userId1: string, userId2: string, limit: number = 100): Promise<DirectMessage[]> {
+    const [rows] = await this.pool.execute(
+      `SELECT dm.*, 
+              sender.username as sender_username, sender.full_name as sender_full_name,
+              receiver.username as receiver_username, receiver.full_name as receiver_full_name
+       FROM direct_messages dm
+       JOIN users sender ON dm.sender_id = sender.id
+       JOIN users receiver ON dm.receiver_id = receiver.id
+       WHERE (dm.sender_id = ? AND dm.receiver_id = ?) 
+          OR (dm.sender_id = ? AND dm.receiver_id = ?)
+       ORDER BY dm.created_at DESC
+       LIMIT ?`,
+      [userId1, userId2, userId2, userId1, limit]
+    );
+    return (rows as any[]).reverse(); // Reverse to show oldest first
+  }
+
+  async createDirectMessage(message: InsertDirectMessage & { senderId: string }): Promise<DirectMessage> {
+    const id = randomUUID();
+    const now = new Date();
+    
+    await this.pool.execute(
+      `INSERT INTO direct_messages (id, sender_id, receiver_id, message, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [id, message.senderId, message.receiverId, message.message, now]
+    );
+
+    const [rows] = await this.pool.execute(
+      `SELECT dm.*, 
+              sender.username as sender_username, sender.full_name as sender_full_name,
+              receiver.username as receiver_username, receiver.full_name as receiver_full_name
+       FROM direct_messages dm
+       JOIN users sender ON dm.sender_id = sender.id
+       JOIN users receiver ON dm.receiver_id = receiver.id
+       WHERE dm.id = ?`,
+      [id]
+    );
+    
+    return (rows as any[])[0];
+  }
+
+  async updateDirectMessage(id: string, message: string): Promise<DirectMessage | undefined> {
+    const now = new Date();
+    
+    await this.pool.execute(
+      `UPDATE direct_messages 
+       SET message = ?, edited = 1, edited_at = ?
+       WHERE id = ?`,
+      [message, now, id]
+    );
+
+    const [rows] = await this.pool.execute(
+      `SELECT dm.*, 
+              sender.username as sender_username, sender.full_name as sender_full_name,
+              receiver.username as receiver_username, receiver.full_name as receiver_full_name
+       FROM direct_messages dm
+       JOIN users sender ON dm.sender_id = sender.id
+       JOIN users receiver ON dm.receiver_id = receiver.id
+       WHERE dm.id = ?`,
+      [id]
+    );
+    
+    return (rows as any[])[0];
+  }
+
+  async deleteDirectMessage(id: string): Promise<boolean> {
+    const [result] = await this.pool.execute("DELETE FROM direct_messages WHERE id = ?", [id]);
+    return (result as any).affectedRows > 0;
+  }
+
+  async getConversations(userId: string): Promise<Array<{ userId: string; username: string; full_name: string; lastMessage: string; lastMessageAt: Date; unreadCount: number }>> {
+    const [rows] = await this.pool.execute(
+      `SELECT 
+        CASE 
+          WHEN dm.sender_id = ? THEN dm.receiver_id 
+          ELSE dm.sender_id 
+        END as userId,
+        CASE 
+          WHEN dm.sender_id = ? THEN receiver.username 
+          ELSE sender.username 
+        END as username,
+        CASE 
+          WHEN dm.sender_id = ? THEN receiver.full_name 
+          ELSE sender.full_name 
+        END as full_name,
+        dm.message as lastMessage,
+        dm.created_at as lastMessageAt,
+        (SELECT COUNT(*) FROM direct_messages 
+         WHERE receiver_id = ? AND sender_id = CASE WHEN dm.sender_id = ? THEN dm.receiver_id ELSE dm.sender_id END 
+         AND \`read\` = 0) as unreadCount
+       FROM direct_messages dm
+       JOIN users sender ON dm.sender_id = sender.id
+       JOIN users receiver ON dm.receiver_id = receiver.id
+       WHERE dm.sender_id = ? OR dm.receiver_id = ?
+       GROUP BY userId, username, full_name
+       HAVING dm.created_at = (
+         SELECT MAX(created_at) 
+         FROM direct_messages 
+         WHERE (sender_id = ? AND receiver_id = userId) 
+            OR (receiver_id = ? AND sender_id = userId)
+       )
+       ORDER BY lastMessageAt DESC`,
+      [userId, userId, userId, userId, userId, userId, userId, userId, userId]
+    );
+    return rows as any[];
+  }
+
+  async markMessagesAsRead(userId: string, otherUserId: string): Promise<void> {
+    await this.pool.execute(
+      `UPDATE direct_messages 
+       SET \`read\` = 1, read_at = NOW()
+       WHERE receiver_id = ? AND sender_id = ? AND \`read\` = 0`,
+      [userId, otherUserId]
+    );
+  }
+
+  // -------- Sub-tasks --------
+  async getSubTasks(parentTaskId: string): Promise<Task[]> {
+    const [rows] = await this.pool.query(`
+      SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt,
+             t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
+             t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
+             t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
+             t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
+             u.username as assigned_to_username, u.full_name as assigned_to_full_name
+      FROM tasks t
+      LEFT JOIN users u ON t.assigned_to = u.id
+      WHERE t.parent_task_id = ?
+      ORDER BY (t.order_index IS NULL), t.order_index ASC, t.createdAt DESC
+    `, [parentTaskId]);
+    return (rows as Task[]).map(t => ({ ...t, projectId: t.projectId ?? null }));
+  }
+
+  async getSubTaskCount(parentTaskId: string): Promise<{ total: number; completed: number }> {
+    const [rows] = await this.pool.query(
+      `SELECT COUNT(*) as total, SUM(CASE WHEN status IN ('done','review') THEN 1 ELSE 0 END) as completed FROM tasks WHERE parent_task_id = ?`,
+      [parentTaskId]
+    );
+    const row = (rows as any[])[0];
+    return { total: Number(row.total) || 0, completed: Number(row.completed) || 0 };
+  }
+
+  async getSubTaskCountsBatch(parentTaskIds: string[]): Promise<Record<string, { total: number; completed: number }>> {
+    if (parentTaskIds.length === 0) return {};
+    const placeholders = parentTaskIds.map(() => '?').join(',');
+    const [rows] = await this.pool.query(
+      `SELECT parent_task_id, COUNT(*) as total, SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) as completed FROM tasks WHERE parent_task_id IN (${placeholders}) GROUP BY parent_task_id`,
+      parentTaskIds
+    );
+    const result: Record<string, { total: number; completed: number }> = {};
+    for (const row of rows as any[]) {
+      result[row.parent_task_id] = { total: Number(row.total) || 0, completed: Number(row.completed) || 0 };
+    }
+    return result;
+  }
+
+  // -------- Sprints --------
+  async getSprints(projectId: string): Promise<Sprint[]> {
+    const [rows] = await this.pool.query(`
+      SELECT s.id, s.project_id as projectId, s.name, s.goal, s.status,
+             s.start_date as startDate, s.end_date as endDate,
+             s.created_by as createdBy, s.created_at as createdAt, s.updated_at as updatedAt,
+             u.username as created_by_username, u.full_name as created_by_full_name
+      FROM sprints s
+      LEFT JOIN users u ON s.created_by = u.id
+      WHERE s.project_id = ?
+      ORDER BY s.start_date DESC
+    `, [projectId]);
+    return rows as Sprint[];
+  }
+
+  async getSprint(id: string): Promise<Sprint | undefined> {
+    const [rows] = await this.pool.query(`
+      SELECT s.id, s.project_id as projectId, s.name, s.goal, s.status,
+             s.start_date as startDate, s.end_date as endDate,
+             s.created_by as createdBy, s.created_at as createdAt, s.updated_at as updatedAt,
+             u.username as created_by_username, u.full_name as created_by_full_name
+      FROM sprints s
+      LEFT JOIN users u ON s.created_by = u.id
+      WHERE s.id = ? LIMIT 1
+    `, [id]);
+    return (rows as Sprint[])[0];
+  }
+
+  async getActiveSprint(projectId: string): Promise<Sprint | undefined> {
+    const [rows] = await this.pool.query(`
+      SELECT s.id, s.project_id as projectId, s.name, s.goal, s.status,
+             s.start_date as startDate, s.end_date as endDate,
+             s.created_by as createdBy, s.created_at as createdAt, s.updated_at as updatedAt
+      FROM sprints s
+      WHERE s.project_id = ? AND s.status = 'active'
+      LIMIT 1
+    `, [projectId]);
+    return (rows as Sprint[])[0];
+  }
+
+  async createSprint(sprint: InsertSprint & { createdBy: string }): Promise<Sprint> {
+    const id = randomUUID();
+    const startDate = typeof sprint.startDate === 'string' ? sprint.startDate : sprint.startDate.toISOString().split('T')[0];
+    const endDate = typeof sprint.endDate === 'string' ? sprint.endDate : sprint.endDate.toISOString().split('T')[0];
+    
+    await this.pool.execute(
+      `INSERT INTO sprints (id, project_id, name, goal, status, start_date, end_date, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, sprint.projectId, sprint.name, sprint.goal ?? null, sprint.status ?? 'planning', startDate, endDate, sprint.createdBy]
+    );
+    const created = await this.getSprint(id);
+    if (!created) throw new Error("Failed to create sprint");
+    return created;
+  }
+
+  async updateSprint(id: string, updates: Partial<InsertSprint>): Promise<Sprint | undefined> {
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    if (updates.name !== undefined) { fields.push("name = ?"); values.push(updates.name); }
+    if (updates.goal !== undefined) { fields.push("goal = ?"); values.push(updates.goal); }
+    if (updates.status !== undefined) { fields.push("status = ?"); values.push(updates.status); }
+    if (updates.startDate !== undefined) {
+      fields.push("start_date = ?");
+      values.push(typeof updates.startDate === 'string' ? updates.startDate : (updates.startDate as Date).toISOString().split('T')[0]);
+    }
+    if (updates.endDate !== undefined) {
+      fields.push("end_date = ?");
+      values.push(typeof updates.endDate === 'string' ? updates.endDate : (updates.endDate as Date).toISOString().split('T')[0]);
+    }
+
+    if (fields.length === 0) return this.getSprint(id);
+
+    values.push(id);
+    await this.pool.execute(`UPDATE sprints SET ${fields.join(", ")} WHERE id = ?`, values);
+    return this.getSprint(id);
+  }
+
+  async deleteSprint(id: string): Promise<boolean> {
+    const [res] = await this.pool.execute("DELETE FROM sprints WHERE id = ?", [id]);
+    return (res as any).affectedRows > 0;
+  }
+
+  // -------- Sprint Tasks --------
+  async getSprintTasks(sprintId: string): Promise<Task[]> {
+    const [rows] = await this.pool.query(`
+      SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt,
+             t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
+             t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
+             t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
+             t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
+             u.username as assigned_to_username, u.full_name as assigned_to_full_name,
+             st.sprint_id as sprintId
+      FROM sprint_tasks st
+      INNER JOIN tasks t ON st.task_id = t.id
+      LEFT JOIN users u ON t.assigned_to = u.id
+      WHERE st.sprint_id = ?
+      ORDER BY (t.order_index IS NULL), t.order_index ASC, t.createdAt DESC
+    `, [sprintId]);
+    return (rows as Task[]).map(t => ({ ...t, projectId: t.projectId ?? null }));
+  }
+
+  async addTaskToSprint(sprintId: string, taskId: string, addedBy: string): Promise<SprintTask> {
+    const id = randomUUID();
+    await this.pool.execute(
+      `INSERT INTO sprint_tasks (id, sprint_id, task_id, added_by) VALUES (?, ?, ?, ?)`,
+      [id, sprintId, taskId, addedBy]
+    );
+    const [rows] = await this.pool.query(
+      `SELECT id, sprint_id as sprintId, task_id as taskId, added_at as addedAt, added_by as addedBy FROM sprint_tasks WHERE id = ?`,
+      [id]
+    );
+    return (rows as SprintTask[])[0];
+  }
+
+  async removeTaskFromSprint(sprintId: string, taskId: string): Promise<boolean> {
+    const [res] = await this.pool.execute(
+      `DELETE FROM sprint_tasks WHERE sprint_id = ? AND task_id = ?`,
+      [sprintId, taskId]
+    );
+    return (res as any).affectedRows > 0;
+  }
+
+  async getTaskSprintId(taskId: string): Promise<string | null> {
+    const [rows] = await this.pool.query(
+      `SELECT st.sprint_id FROM sprint_tasks st INNER JOIN sprints s ON st.sprint_id = s.id WHERE st.task_id = ? AND s.status IN ('planning','active') LIMIT 1`,
+      [taskId]
+    );
+    const list = rows as any[];
+    return list.length > 0 ? list[0].sprint_id : null;
+  }
+
+  // -------- Backlog --------
+  async getBacklogTasks(projectId: string, userId?: string): Promise<Task[]> {
+    // Backlog = tasks in this project that are NOT in any active/planning sprint and are NOT done, and are parent tasks (no sub-tasks)
+    const [rows] = await this.pool.query(`
+      SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt,
+             t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
+             t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
+             t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
+             t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
+             u.username as assigned_to_username, u.full_name as assigned_to_full_name
+      FROM tasks t
+      LEFT JOIN users u ON t.assigned_to = u.id
+      WHERE t.projectId = ?
+        AND t.parent_task_id IS NULL
+        AND t.status != 'done'
+        AND t.id NOT IN (
+          SELECT st.task_id FROM sprint_tasks st
+          INNER JOIN sprints s ON st.sprint_id = s.id
+          WHERE s.project_id = ? AND s.status IN ('planning','active')
+        )
+      ORDER BY
+        CASE t.importance WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
+        t.createdAt DESC
+    `, [projectId, projectId]);
+    return (rows as Task[]).map(t => ({ ...t, projectId: t.projectId ?? null }));
   }
 }
 

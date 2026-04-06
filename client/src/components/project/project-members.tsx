@@ -30,6 +30,7 @@ interface ProjectMembersProps {
   projectId: string;
   isOwner?: boolean;
   showTitle?: boolean;
+  compact?: boolean;
 }
 
 interface SessionUser {
@@ -46,7 +47,7 @@ interface Project {
 
 // Simplified - no role display needed
 
-export default function ProjectMembers({ projectId, isOwner = false, showTitle = true }: ProjectMembersProps) {
+export default function ProjectMembers({ projectId, isOwner = false, showTitle = true, compact = false }: ProjectMembersProps) {
   const [isAddMemberOpen, setIsAddMemberOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
 
@@ -172,6 +173,52 @@ export default function ProjectMembers({ projectId, isOwner = false, showTitle =
     !members.some(member => member.userId === user.id) && 
     user.id !== project?.userId
   );
+
+  // Compact mode: just a small "+" button for header inline use
+  if (compact) {
+    return canManageMembers ? (
+      <Dialog open={isAddMemberOpen} onOpenChange={setIsAddMemberOpen}>
+        <DialogTrigger asChild>
+          <button className="w-7 h-7 rounded-full border-2 border-dashed border-gray-300 flex items-center justify-center text-gray-400 hover:border-blue-400 hover:text-blue-500 hover:bg-blue-50 transition-colors -ml-1.5" title="Add member">
+            <UserPlus className="h-3 w-3" />
+          </button>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add Project Member</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm font-medium mb-2 block">Select User</label>
+              <Select value={selectedUserId} onValueChange={setSelectedUserId}>
+                <SelectTrigger>
+                  <SelectValue placeholder={
+                    usersLoading ? "Loading users..." : availableUsers.length === 0 ? "No users available" : "Choose a user..."
+                  } />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableUsers.map((user) => (
+                    <SelectItem key={user.id} value={user.id}>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{user.username}</span>
+                        <span className="text-sm text-gray-500">({user.full_name})</span>
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <Button onClick={handleAddMember} disabled={!selectedUserId || addMemberMutation.isPending} className="flex-1">
+                {addMemberMutation.isPending ? "Adding..." : "Add Member"}
+              </Button>
+              <Button variant="outline" onClick={() => setIsAddMemberOpen(false)}>Cancel</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    ) : null;
+  }
 
   return (
     <Card className="group transition-all duration-300 hover:shadow-2xl hover:shadow-blue-500/10 hover:-translate-y-1 animate-fade-in-up" style={{animationDelay: '0.3s'}}>
