@@ -784,6 +784,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const task = await storage.createTask(payload as any);
+
+      // Auto-add subtask to parent's sprint
+      if (task.parentTaskId) {
+        try {
+          const parentSprintId = await storage.getTaskSprintId(task.parentTaskId);
+          if (parentSprintId) {
+            await storage.addTaskToSprint(parentSprintId, task.id, effectiveUserId);
+            console.log(`🔗 [POST /api/tasks] Auto-added subtask ${task.id} to sprint ${parentSprintId}`);
+          }
+        } catch (sprintErr) {
+          console.error("⚠️ [POST /api/tasks] Failed to auto-add subtask to sprint:", sprintErr);
+        }
+      }
       
       // Si fue creado por admin, agregar información adicional en la respuesta
       const response = isAdminCreation ? {
@@ -1671,6 +1684,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get which sprint a task belongs to
+  app.get("/api/tasks/:taskId/sprint", async (req, res, next) => {
+    try {
+      const user = (req as any).session?.user;
+      if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
+      const sprintId = await storage.getTaskSprintId(req.params.taskId);
+      res.json({ sprintId });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // -------- Sprint Tasks --------
   app.get("/api/sprints/:sprintId/tasks", async (req, res, next) => {
     try {
@@ -1690,6 +1715,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { taskId } = req.body;
       if (!taskId) return res.status(400).json({ message: "taskId is required" });
       const sprintTask = await storage.addTaskToSprint(req.params.sprintId, taskId, user.id);
+
+      // Auto-add existing subtasks to the same sprint
+      try {
+        const subtasks = await storage.getSubTasks(taskId);
+        for (const sub of subtasks) {
+          try {
+            await storage.addTaskToSprint(req.params.sprintId, sub.id, user.id);
+          } catch { /* skip duplicates */ }
+        }
+      } catch (err) {
+        console.error("⚠️ Failed to auto-add subtasks to sprint:", err);
+      }
+
       res.status(201).json(sprintTask);
     } catch (error) {
       next(error);
@@ -1713,9 +1751,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const user = (req as any).session?.user;
       if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
-      const tasks = await storage.getBacklogTasks(req.params.projectId, user.id);
+      const excludeSprints = req.query.excludeSprints === "true";
+      const tasks = await storage.getBacklogTasks(req.params.projectId, excludeSprints);
       res.json(tasks);
     } catch (error) {
+      console.error("[BACKLOG] Error:", error);
       next(error);
     }
   });

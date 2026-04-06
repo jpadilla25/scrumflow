@@ -141,7 +141,7 @@ export interface IStorage {
   getTaskSprintId(taskId: string): Promise<string | null>;
 
   // Backlog
-  getBacklogTasks(projectId: string, userId?: string): Promise<Task[]>;
+  getBacklogTasks(projectId: string, excludeSprints?: boolean): Promise<Task[]>;
 }
 
 type DbStatus = "wishlist" | "todo" | "in_progress" | "review" | "done";
@@ -2090,6 +2090,14 @@ export class MariaStorage implements IStorage {
   }
 
   async addTaskToSprint(sprintId: string, taskId: string, addedBy: string): Promise<SprintTask> {
+    // Check if already in sprint
+    const [existing] = await this.pool.query(
+      `SELECT id, sprint_id as sprintId, task_id as taskId, added_at as addedAt, added_by as addedBy FROM sprint_tasks WHERE sprint_id = ? AND task_id = ?`,
+      [sprintId, taskId]
+    );
+    if ((existing as any[]).length > 0) {
+      return (existing as SprintTask[])[0];
+    }
     const id = randomUUID();
     await this.pool.execute(
       `INSERT INTO sprint_tasks (id, sprint_id, task_id, added_by) VALUES (?, ?, ?, ?)`,
@@ -2120,29 +2128,55 @@ export class MariaStorage implements IStorage {
   }
 
   // -------- Backlog --------
-  async getBacklogTasks(projectId: string, userId?: string): Promise<Task[]> {
-    // Backlog = tasks in this project that are NOT in any active/planning sprint and are NOT done, and are parent tasks (no sub-tasks)
+  async getBacklogTasks(projectId: string, excludeSprints: boolean = false): Promise<Task[]> {
+    if (excludeSprints) {
+      // For Manage Tasks dialog: only tasks NOT in any active/planning sprint
+      const [rows] = await this.pool.query(`
+        SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt,
+               t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
+               t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
+               t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
+               t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
+               u.username as assigned_to_username, u.full_name as assigned_to_full_name,
+               NULL as sprintName, NULL as sprintId
+        FROM tasks t
+        LEFT JOIN users u ON t.assigned_to = u.id
+        WHERE t.projectId = ?
+          AND t.parent_task_id IS NULL
+          AND t.status != 'done'
+          AND t.id NOT IN (
+            SELECT st.task_id FROM sprint_tasks st
+            INNER JOIN sprints s ON st.sprint_id = s.id
+            WHERE s.project_id = ? AND s.status IN ('planning','active')
+          )
+        ORDER BY
+          CASE t.importance WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
+          t.createdAt DESC
+      `, [projectId, projectId]);
+      return (rows as Task[]).map(t => ({ ...t, projectId: t.projectId ?? null }));
+    }
+
+    // Full backlog: ALL non-done parent tasks, with sprint info
     const [rows] = await this.pool.query(`
       SELECT t.id, t.title, t.description, t.status, t.projectId, t.userId, t.createdAt,
              t.created_by_admin_id, t.created_by_admin_username, t.assigned_to as assignedTo,
              t.order_index AS orderIndex, t.due_date as dueDate, t.importance, t.type, t.story_points as storyPoints, t.difficulty,
              t.focus_today as focusToday, t.focus_date as focusDate, t.focus_user_id as focusUserId,
              t.completion_notes as completionNotes, t.parent_task_id as parentTaskId,
-             u.username as assigned_to_username, u.full_name as assigned_to_full_name
+             u.username as assigned_to_username, u.full_name as assigned_to_full_name,
+             s.name as sprintName, s.id as sprintId
       FROM tasks t
       LEFT JOIN users u ON t.assigned_to = u.id
+      LEFT JOIN sprint_tasks st ON t.id = st.task_id
+      LEFT JOIN sprints s ON st.sprint_id = s.id AND s.status IN ('planning','active')
       WHERE t.projectId = ?
         AND t.parent_task_id IS NULL
         AND t.status != 'done'
-        AND t.id NOT IN (
-          SELECT st.task_id FROM sprint_tasks st
-          INNER JOIN sprints s ON st.sprint_id = s.id
-          WHERE s.project_id = ? AND s.status IN ('planning','active')
-        )
       ORDER BY
+        CASE WHEN s.id IS NOT NULL THEN 0 ELSE 1 END,
         CASE t.importance WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
         t.createdAt DESC
-    `, [projectId, projectId]);
+    `, [projectId]);
     return (rows as Task[]).map(t => ({ ...t, projectId: t.projectId ?? null }));
   }
 }

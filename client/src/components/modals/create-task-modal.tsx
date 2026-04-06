@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -28,7 +28,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Flame } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Flame, Plus, X, ListTree, BookOpen, Bug, Wrench, Zap, ChevronDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAdminNotifications } from "@/hooks/use-admin-notifications";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -73,6 +74,8 @@ export default function CreateTaskModal({
 }: CreateTaskModalProps) {
   const { toast } = useToast();
   const { showAdminCreationNotification } = useAdminNotifications();
+  const [subTaskTitles, setSubTaskTitles] = useState<string[]>([]);
+  const [newSubTitle, setNewSubTitle] = useState("");
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -146,7 +149,26 @@ export default function CreateTaskModal({
         storyPoints: data.storyPoints || undefined,
       };
       const response = await apiRequest("POST", "/api/tasks", payload);
-      return response.json();
+      const parentTask = await response.json();
+
+      // Create subtasks if any were defined
+      if (subTaskTitles.length > 0) {
+        for (const title of subTaskTitles) {
+          if (title.trim()) {
+            await apiRequest("POST", "/api/tasks", {
+              title: title.trim(),
+              description: "",
+              projectId: data.projectId,
+              status: uiToDbStatus(data.status as UiStatus),
+              type: "task",
+              parentTaskId: parentTask.id,
+              difficulty: "medium",
+            });
+          }
+        }
+      }
+
+      return parentTask;
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
@@ -155,18 +177,21 @@ export default function CreateTaskModal({
       if (data._adminCreated) {
         showAdminCreationNotification(data, "Task");
       } else {
-        toast({ title: "Success", description: "Task created successfully." });
+        const subCount = subTaskTitles.filter(t => t.trim()).length;
+        toast({ title: "Success", description: `Task created${subCount > 0 ? ` with ${subCount} sub-task${subCount > 1 ? 's' : ''}` : ''}.` });
       }
       form.reset({
         title: "",
         description: "",
         projectId: defaultProject || "",
-        status: defaultStatus, // vuelve a la preselección de la columna
+        status: defaultStatus,
         assignedTo: "",
         focusToday: defaultStatus === "in-process",
         difficulty: "medium",
         parentTaskId: "",
       });
+      setSubTaskTitles([]);
+      setNewSubTitle("");
       onOpenChange(false);
     },
     onError: () => {
@@ -182,263 +207,293 @@ export default function CreateTaskModal({
     createTaskMutation.mutate(data);
   };
 
+  const addSubTask = () => {
+    if (newSubTitle.trim()) {
+      setSubTaskTitles(prev => [...prev, newSubTitle.trim()]);
+      setNewSubTitle("");
+    }
+  };
+
+  const removeSubTask = (index: number) => {
+    setSubTaskTitles(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const typeValue = form.watch("type") || "task";
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-full max-w-md mx-4" data-testid="modal-create-task">
-        <DialogHeader>
-          <DialogTitle>Create New Task</DialogTitle>
-        </DialogHeader>
+      <DialogContent className="w-full max-w-lg mx-4 p-0 gap-0 overflow-hidden" data-testid="modal-create-task">
+        {/* Header */}
+        <div className="px-5 pt-5 pb-3 border-b bg-gradient-to-r from-slate-50 to-white">
+          <DialogHeader className="mb-0">
+            <DialogTitle className="text-base font-semibold text-gray-800">Create Issue</DialogTitle>
+          </DialogHeader>
+        </div>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4" data-testid="form-create-task">
-            <FormField
-              control={form.control}
-              name="title"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Task Title</FormLabel>
-                  <FormControl>
-                    <Input 
-                      placeholder="Enter task title" 
-                      {...field} 
-                      maxLength={25}
-                      data-testid="input-task-title" 
-                    />
-                  </FormControl>
-                  <p className="text-xs text-gray-500 mt-1">{field.value?.length || 0}/25 characters</p>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+          <form onSubmit={form.handleSubmit(onSubmit)} data-testid="form-create-task">
+            <div className="px-5 py-4 space-y-4 max-h-[70vh] overflow-y-auto">
 
-            <FormField
-              control={form.control}
-              name="description"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Description</FormLabel>
-                  <FormControl>
-                    <Textarea 
-                      placeholder="Describe the task" 
-                      rows={3} 
-                      {...field} 
-                      maxLength={500}
-                      className="resize-none"
-                      data-testid="textarea-task-description" 
-                    />
-                  </FormControl>
-                  <p className="text-xs text-gray-500 mt-1">{field.value?.length || 0}/500 characters</p>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="projectId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Project</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger data-testid="select-task-project">
-                        <SelectValue placeholder="Select a project" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {projects.map((project) => (
-                        <SelectItem key={project.id} value={project.id}>
-                          {project.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="status"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Status</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger data-testid="select-task-status">
-                        <SelectValue placeholder="Select status" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="wishlist">Wishlist</SelectItem>
-                      <SelectItem value="todo">To-Do</SelectItem>
-                      <SelectItem value="in-process">In Process</SelectItem>
-                      <SelectItem value="review">Review</SelectItem>
-                      <SelectItem value="finished">Finished</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            {/* Type selector */}
-            <FormField
-              control={form.control}
-              name="type"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Type</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value || "task"}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select type" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="story">📖 User Story</SelectItem>
-                      <SelectItem value="task">🔧 Task</SelectItem>
-                      <SelectItem value="bug">🐛 Bug</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            {/* Story Points */}
-            <FormField
-              control={form.control}
-              name="storyPoints"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Story Points</FormLabel>
-                  <FormControl>
-                    <Select 
-                      onValueChange={(v) => field.onChange(v ? parseInt(v) : undefined)} 
-                      value={field.value?.toString() || ""}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Estimate (optional)" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="1">1 pt</SelectItem>
-                        <SelectItem value="2">2 pts</SelectItem>
-                        <SelectItem value="3">3 pts</SelectItem>
-                        <SelectItem value="5">5 pts</SelectItem>
-                        <SelectItem value="8">8 pts</SelectItem>
-                        <SelectItem value="13">13 pts</SelectItem>
-                        <SelectItem value="21">21 pts</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="difficulty"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Difficulty</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value || "medium"}>
-                    <FormControl>
-                      <SelectTrigger data-testid="select-task-difficulty">
-                        <SelectValue placeholder="Select difficulty" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="easy">Easy</SelectItem>
-                      <SelectItem value="medium">Medium</SelectItem>
-                      <SelectItem value="hard">Hard</SelectItem>
-                      <SelectItem value="expert">Expert</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            {/* Solo mostrar Assign To si hay colaboradores */}
-            {isCollaborative && (
+              {/* Type selector pills */}
               <FormField
                 control={form.control}
-                name="assignedTo"
+                name="type"
                 render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Assign To</FormLabel>
-                    <Select 
-                      onValueChange={(value) => field.onChange(value === "__owner__" ? "" : value)} 
-                      value={field.value || "__owner__"}
-                    >
-                      <FormControl>
-                        <SelectTrigger data-testid="select-task-assigned">
-                          <SelectValue placeholder={selectedProject ? "Select assignee (default: project owner)" : "Select a project first"} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="__owner__">Project Owner (default)</SelectItem>
-                        {availableUsers.map((user) => (
-                          <SelectItem key={user.id} value={user.id}>
-                            {user.full_name} (@{user.username})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                  <FormItem className="space-y-1.5">
+                    <div className="flex gap-2">
+                      {([
+                        { value: "story", label: "Story", icon: BookOpen, color: "blue" },
+                        { value: "task", label: "Task", icon: Wrench, color: "gray" },
+                        { value: "bug", label: "Bug", icon: Bug, color: "red" },
+                      ] as const).map(({ value, label, icon: Icon, color }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => field.onChange(value)}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all border ${
+                            field.value === value
+                              ? color === "blue" ? "bg-blue-50 border-blue-300 text-blue-700 shadow-sm" :
+                                color === "red" ? "bg-red-50 border-red-300 text-red-700 shadow-sm" :
+                                "bg-gray-100 border-gray-300 text-gray-700 shadow-sm"
+                              : "bg-white border-gray-200 text-gray-500 hover:bg-gray-50"
+                          }`}
+                        >
+                          <Icon className="h-3 w-3" />
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </FormItem>
+                )}
+              />
+
+              {/* Title - prominent */}
+              <FormField
+                control={form.control}
+                name="title"
+                render={({ field }) => (
+                  <FormItem className="space-y-1">
+                    <FormControl>
+                      <Input
+                        placeholder={typeValue === "story" ? "As a user, I want to..." : typeValue === "bug" ? "Bug summary..." : "What needs to be done?"}
+                        {...field}
+                        maxLength={25}
+                        className="border-0 border-b border-gray-200 rounded-none px-0 text-lg font-semibold placeholder:text-gray-300 placeholder:font-normal focus-visible:ring-0 focus-visible:border-blue-400 transition-colors"
+                        data-testid="input-task-title"
+                      />
+                    </FormControl>
+                    <div className="flex justify-between">
+                      <FormMessage />
+                      <span className="text-[10px] text-gray-400 ml-auto">{field.value?.length || 0}/25</span>
+                    </div>
+                  </FormItem>
+                )}
+              />
+
+              {/* Description */}
+              <FormField
+                control={form.control}
+                name="description"
+                render={({ field }) => (
+                  <FormItem className="space-y-1">
+                    <FormControl>
+                      <Textarea
+                        placeholder="Add a description..."
+                        rows={2}
+                        {...field}
+                        maxLength={500}
+                        className="resize-none text-sm border-gray-200 focus-visible:border-blue-400 focus-visible:ring-0 transition-colors"
+                        data-testid="textarea-task-description"
+                      />
+                    </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-            )}
 
-            {/* Focus Today Checkbox */}
-            <FormField
-              control={form.control}
-              name="focusToday"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4 bg-gradient-to-r from-orange-50 to-yellow-50">
-                  <FormControl>
-                    <Checkbox
-                      checked={field.value}
-                      onCheckedChange={(checked) => {
-                        field.onChange(checked);
-                      }}
-                    />
-                  </FormControl>
-                  <div className="space-y-1 leading-none">
-                    <FormLabel className="flex items-center gap-2 cursor-pointer">
-                      <Flame className="h-4 w-4 text-orange-500" />
-                      Add to Today's Focus
-                    </FormLabel>
-                    <p className="text-xs text-gray-500">
-                      {form.watch("assignedTo") 
-                        ? "This task will be added to the assignee's focus for today"
-                        : "This task will be added to your focus for today"}
-                    </p>
+              {/* Metadata grid - compact 2-col */}
+              <div className="grid grid-cols-2 gap-3">
+                {/* Project */}
+                <FormField
+                  control={form.control}
+                  name="projectId"
+                  render={({ field }) => (
+                    <FormItem className="space-y-1">
+                      <FormLabel className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">Project</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger className="h-8 text-sm" data-testid="select-task-project">
+                            <SelectValue placeholder="Select" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {projects.map((project) => (
+                            <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* Status */}
+                <FormField
+                  control={form.control}
+                  name="status"
+                  render={({ field }) => (
+                    <FormItem className="space-y-1">
+                      <FormLabel className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">Status</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger className="h-8 text-sm" data-testid="select-task-status">
+                            <SelectValue placeholder="Select" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="wishlist">Wishlist</SelectItem>
+                          <SelectItem value="todo">To-Do</SelectItem>
+                          <SelectItem value="in-process">In Process</SelectItem>
+                          <SelectItem value="review">Review</SelectItem>
+                          <SelectItem value="finished">Finished</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* Difficulty */}
+                <FormField
+                  control={form.control}
+                  name="difficulty"
+                  render={({ field }) => (
+                    <FormItem className="space-y-1">
+                      <FormLabel className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">Difficulty</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value || "medium"}>
+                        <FormControl>
+                          <SelectTrigger className="h-8 text-sm" data-testid="select-task-difficulty">
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="easy"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-green-400" />Easy</span></SelectItem>
+                          <SelectItem value="medium"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-400" />Medium</span></SelectItem>
+                          <SelectItem value="hard"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-orange-500" />Hard</span></SelectItem>
+                          <SelectItem value="expert"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-500" />Expert</span></SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )}
+                />
+
+                {/* Assign To - next to difficulty */}
+                {isCollaborative && (
+                  <FormField
+                    control={form.control}
+                    name="assignedTo"
+                    render={({ field }) => (
+                      <FormItem className="space-y-1">
+                        <FormLabel className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">Assignee</FormLabel>
+                        <Select
+                          onValueChange={(value) => field.onChange(value === "__owner__" ? "" : value)}
+                          value={field.value || "__owner__"}
+                        >
+                          <FormControl>
+                            <SelectTrigger className="h-8 text-sm" data-testid="select-task-assigned">
+                              <SelectValue placeholder="Project Owner" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="__owner__">Project Owner (default)</SelectItem>
+                            {availableUsers.map((user) => (
+                              <SelectItem key={user.id} value={user.id}>
+                                {user.full_name} (@{user.username})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FormItem>
+                    )}
+                  />
+                )}
+              </div>
+
+              {/* Focus Today - compact inline */}
+              <FormField
+                control={form.control}
+                name="focusToday"
+                render={({ field }) => (
+                  <FormItem className="flex items-center gap-3 space-y-0 rounded-lg border border-orange-200/60 px-3 py-2.5 bg-gradient-to-r from-orange-50/50 to-amber-50/30">
+                    <FormControl>
+                      <Checkbox
+                        checked={field.value}
+                        onCheckedChange={(checked) => field.onChange(checked)}
+                        className="data-[state=checked]:bg-orange-500 data-[state=checked]:border-orange-500"
+                      />
+                    </FormControl>
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                      <Flame className="h-3.5 w-3.5 text-orange-500 flex-shrink-0" />
+                      <span className="text-xs font-medium text-gray-700">Today's Focus</span>
+                    </div>
+                  </FormItem>
+                )}
+              />
+
+              {/* Sub-tasks - compact */}
+              <div className="rounded-lg border border-indigo-100 bg-indigo-50/30 p-3 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <ListTree className="h-3.5 w-3.5 text-indigo-500" />
+                  <span className="text-xs font-semibold text-gray-700">Sub-tasks</span>
+                  {subTaskTitles.length > 0 && (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px] bg-indigo-100 text-indigo-600">{subTaskTitles.length}</Badge>
+                  )}
+                </div>
+                {subTaskTitles.map((title, i) => (
+                  <div key={i} className="flex items-center gap-2 ml-4 group">
+                    <div className="w-1 h-1 rounded-full bg-indigo-400 flex-shrink-0" />
+                    <span className="text-xs text-gray-600 flex-1 truncate">{title}</span>
+                    <button type="button" onClick={() => removeSubTask(i)} className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-all">
+                      <X className="h-3 w-3" />
+                    </button>
                   </div>
-                </FormItem>
-              )}
-            />
+                ))}
+                <div className="flex items-center gap-1.5 ml-4">
+                  <Input
+                    value={newSubTitle}
+                    onChange={(e) => setNewSubTitle(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubTask(); } }}
+                    placeholder="Add sub-task..."
+                    className="h-6 text-xs flex-1 border-dashed bg-white/60"
+                    maxLength={25}
+                  />
+                  <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0 text-indigo-500 hover:text-indigo-700" onClick={addSubTask} disabled={!newSubTitle.trim()}>
+                    <Plus className="h-3 w-3" />
+                  </Button>
+                </div>
+              </div>
+            </div>
 
-            <div className="flex items-center justify-end space-x-3 mt-6">
+            {/* Footer - sticky */}
+            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t bg-gray-50/80">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
+                size="sm"
                 onClick={() => onOpenChange(false)}
+                className="text-gray-500"
                 data-testid="button-cancel-task"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
-                className="bg-primary-blue text-white hover:bg-blue-600"
+                size="sm"
+                className="bg-blue-600 text-white hover:bg-blue-700 px-5 shadow-sm"
                 disabled={createTaskMutation.isPending}
                 data-testid="button-create-task"
               >
-                {createTaskMutation.isPending ? "Creating..." : "Create Task"}
+                {createTaskMutation.isPending ? "Creating..." : "Create"}
               </Button>
             </div>
           </form>

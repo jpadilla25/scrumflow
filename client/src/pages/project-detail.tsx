@@ -5,7 +5,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, Plus, Clock, CheckCircle, Folder, Edit2, RefreshCw, Eye, LayoutGrid, List, Timer, BarChart3 } from "lucide-react";
+import { ArrowLeft, Plus, Clock, CheckCircle, Folder, Edit2, RefreshCw, Eye, LayoutGrid, List, Timer, BarChart3, ChevronDown } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Link } from "wouter";
 import { AdminCreatedBadge } from "@/components/ui/admin-created-badge";
@@ -53,6 +60,7 @@ export default function ProjectDetail() {
     pollInterval: 5000 // 5 segundos para proyectos compartidos
   });
   const [defaultStatusUi, setDefaultStatusUi] = useState<UiStatus>("wishlist");
+  const [selectedSprintId, setSelectedSprintId] = useState<string>("all");
 
   // Función para scroll suave a la sección del kanban
   const scrollToKanban = (status: string) => {
@@ -93,13 +101,37 @@ export default function ProjectDetail() {
     queryKey: ["/api/tasks"],
   });
 
-  // Filtrar tasks del proyecto (DB statuses: "wishlist" | "todo" | "in_progress" | "done")
+  // Fetch sprints for this project
+  const { data: sprints = [] } = useQuery<Array<{ id: string; name: string; status: string; startDate: string; endDate: string }>>({
+    queryKey: [`/api/projects/${id}/sprints`],
+    enabled: !!id,
+  });
+
+  // Auto-select the active sprint as default
+  useEffect(() => {
+    if (sprints.length > 0 && selectedSprintId === "all") {
+      const active = sprints.find(s => s.status === "active");
+      if (active) setSelectedSprintId(active.id);
+    }
+  }, [sprints]);
+
+  // Fetch task IDs for the selected sprint
+  const { data: sprintTasksList = [] } = useQuery<any[]>({
+    queryKey: [`/api/sprints/${selectedSprintId}/tasks`],
+    enabled: selectedSprintId !== "all" && !!selectedSprintId,
+  });
+  const sprintTaskIds = new Set(sprintTasksList.map((t: any) => t.id));
+
+  // Filtrar tasks del proyecto, opcionalmente por sprint
   const projectTasks = allTasks.filter(task => task.projectId === id);
-  const wishlistTasks = projectTasks.filter(task => task.status === "wishlist");
-  const todoTasks      = projectTasks.filter(task => task.status === "todo");
-  const inProcessTasks = projectTasks.filter(task => task.status === "in_progress"); // DB
-  const reviewTasks    = projectTasks.filter(task => task.status === "review");      // DB
-  const finishedTasks  = projectTasks.filter(task => task.status === "done");        // DB
+  const boardTasks = selectedSprintId === "all"
+    ? projectTasks
+    : projectTasks.filter(task => sprintTaskIds.has(task.id) || ((task as any).parentTaskId && sprintTaskIds.has((task as any).parentTaskId)));
+  const wishlistTasks = boardTasks.filter(task => task.status === "wishlist");
+  const todoTasks      = boardTasks.filter(task => task.status === "todo");
+  const inProcessTasks = boardTasks.filter(task => task.status === "in_progress");
+  const reviewTasks    = boardTasks.filter(task => task.status === "review");
+  const finishedTasks  = boardTasks.filter(task => task.status === "done");
 
   const isLoading = projectLoading || tasksLoading;
 
@@ -407,15 +439,42 @@ export default function ProjectDetail() {
             <TodaysFocus projectId={id!} />
           </div>
 
+          {/* Sprint selector - right above the kanban */}
+          <div className="flex items-center gap-3 mb-3">
+            <div className="flex items-center gap-2">
+              <Timer className="h-4 w-4 text-purple-600" />
+              <span className="text-sm font-medium text-gray-700">Sprint:</span>
+            </div>
+            <Select value={selectedSprintId} onValueChange={setSelectedSprintId}>
+              <SelectTrigger className="w-[220px] h-8 text-sm">
+                <SelectValue placeholder="All Tasks" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Tasks</SelectItem>
+                {sprints.filter(s => s.status === "active" || s.status === "planning").map(s => (
+                  <SelectItem key={s.id} value={s.id}>
+                    <div className="flex items-center gap-2">
+                      <div className={`w-1.5 h-1.5 rounded-full ${s.status === "active" ? "bg-green-500" : "bg-amber-500"}`} />
+                      {s.name}
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selectedSprintId !== "all" && (
+              <span className="text-xs text-gray-500">{boardTasks.length} tasks in sprint</span>
+            )}
+          </div>
+
           {/* Kanban Board */}
           <div id="kanban-section" className="scroll-mt-20 bg-gradient-to-br from-gray-50 to-gray-100/50 rounded-xl p-4 border">
             <div className="overflow-x-auto">
               <div className="flex gap-3 min-h-96 pb-2" style={{ minWidth: "1100px" }}>
-                <KanbanColumn title="Wishlist" status="wishlist" tasks={wishlistTasks} projects={[project]} count={wishlistTasks.length} color="slate" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
-                <KanbanColumn title="To-Do" status="todo" tasks={todoTasks} projects={[project]} count={todoTasks.length} color="amber" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
-                <KanbanColumn title="In Process" status="in-process" tasks={inProcessTasks} projects={[project]} count={inProcessTasks.length} color="purple" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
-                <KanbanColumn title="Review" status="review" tasks={reviewTasks} projects={[project]} count={reviewTasks.length} color="cyan" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
-                <KanbanColumn title="Finished" status="finished" tasks={finishedTasks} projects={[project]} count={finishedTasks.length} color="emerald" allTasks={projectTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="Wishlist" status="wishlist" tasks={wishlistTasks} projects={[project]} count={wishlistTasks.length} color="slate" allTasks={boardTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="To-Do" status="todo" tasks={todoTasks} projects={[project]} count={todoTasks.length} color="amber" allTasks={boardTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="In Process" status="in-process" tasks={inProcessTasks} projects={[project]} count={inProcessTasks.length} color="purple" allTasks={boardTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="Review" status="review" tasks={reviewTasks} projects={[project]} count={reviewTasks.length} color="cyan" allTasks={boardTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
+                <KanbanColumn title="Finished" status="finished" tasks={finishedTasks} projects={[project]} count={finishedTasks.length} color="emerald" allTasks={boardTasks} onCreateTask={(s) => { setDefaultStatusUi(s as UiStatus); setShowCreateTask(true); }} />
               </div>
             </div>
           </div>

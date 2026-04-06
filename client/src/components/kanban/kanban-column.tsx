@@ -57,6 +57,14 @@ export default function KanbanColumn({
   const [isAmending, setIsAmending] = useState(false);
   
   // Invalidation gate: delay invalidate during drag to keep DnD fluid
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+    // Also refresh subtask counts/lists so parent progress bars update
+    queryClient.invalidateQueries({ predicate: (q) => {
+      const key = q.queryKey[0] as string;
+      return typeof key === "string" && (key.includes("/subtask-count") || key.includes("/subtasks"));
+    }});
+  };
   const invalidateTasksWhenIdle = () => {
     try {
       // @ts-ignore
@@ -65,19 +73,15 @@ export default function KanbanColumn({
         const handler = (ev: any) => {
           if (!ev?.detail?.dragging) {
             window.removeEventListener("kanban:drag", handler);
-            setTimeout(() => {
-              queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
-            }, 80);
+            setTimeout(invalidateAll, 80);
           }
         };
         window.addEventListener("kanban:drag", handler);
       } else {
-        setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
-        }, 80);
+        setTimeout(invalidateAll, 80);
       }
     } catch {
-      queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+      invalidateAll();
     }
   };
 
@@ -224,6 +228,20 @@ export default function KanbanColumn({
       }
     }
 
+    // Auto-move subtasks with parent task
+    const childTasks = all.filter(t => t.parentTaskId === moved.id && norm(t.status) !== targetDb);
+    for (const child of childTasks) {
+      promises.push(apiRequest("PUT", `/api/tasks/${child.id}`, { status: targetDb }));
+    }
+    // Optimistic update for subtasks in cache
+    if (childTasks.length > 0) {
+      const childIds = new Set(childTasks.map(c => c.id));
+      const nextWithChildren = (queryClient.getQueryData<any[]>(["/api/tasks"]) || []).map(t =>
+        childIds.has(t.id) ? { ...t, status: targetDb } : t
+      );
+      queryClient.setQueryData(["/api/tasks"], nextWithChildren);
+    }
+
     Promise.all(promises)
       .then(() => {
         // Invalidar cuando no haya drag activo para evitar saltos durante DnD
@@ -269,6 +287,7 @@ export default function KanbanColumn({
   );
 
   // Orden estable: orderIndex ASC (nulls al final), luego createdAt DESC
+  // Group: parent tasks first, then their subtasks immediately after
   const orderedTasksForThisColumn = useMemo(() => {
     const copy = [...tasksForThisColumn];
     copy.sort((a: any, b: any) => {
@@ -279,7 +298,44 @@ export default function KanbanColumn({
       const bt = b.createdAt ? new Date(b.createdAt).getTime() : 0;
       return bt - at;
     });
-    return copy;
+
+    // Build grouped list: parent followed by its children
+    const parentIds = new Set(copy.filter((t: any) => !t.parentTaskId).map((t: any) => t.id));
+    const childrenByParent = new Map<string, any[]>();
+    const orphanChildren: any[] = []; // subtasks whose parent is NOT in this column
+    const parents: any[] = [];
+
+    for (const t of copy) {
+      if (!(t as any).parentTaskId) {
+        parents.push(t);
+      } else if (parentIds.has((t as any).parentTaskId)) {
+        const pid = (t as any).parentTaskId;
+        if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+        childrenByParent.get(pid)!.push(t);
+      } else {
+        orphanChildren.push(t);
+      }
+    }
+
+    const grouped: any[] = [];
+    for (const p of parents) {
+      grouped.push(p);
+      const kids = childrenByParent.get(p.id) || [];
+      for (const k of kids) grouped.push(k);
+    }
+    // Orphan subtasks (parent in different column) render at the end
+    for (const o of orphanChildren) grouped.push(o);
+
+    return grouped;
+  }, [tasksForThisColumn]);
+
+  // Set of parentIds that exist in this column (for indentation logic)
+  const parentIdsInColumn = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of tasksForThisColumn) {
+      if (!(t as any).parentTaskId) ids.add(t.id);
+    }
+    return ids;
   }, [tasksForThisColumn]);
 
   // Paginación basada en orden
@@ -395,9 +451,13 @@ export default function KanbanColumn({
         ) : (
           visibleTasks.map((task) => {
             const project = projects.find(p => p.id === task.projectId);
+            const isChildInGroup = !!(task as any).parentTaskId && parentIdsInColumn.has((task as any).parentTaskId);
             return (
+              <div key={task.id} className={isChildInGroup ? "ml-4 relative" : ""}>
+                {isChildInGroup && (
+                  <div className="absolute -left-2 top-0 bottom-0 w-0.5 bg-indigo-200" />
+                )}
               <TaskCard
-                key={task.id}
                 task={task}
                 project={project}
                 color={color}
@@ -533,6 +593,7 @@ export default function KanbanColumn({
                   }
                 }}
               />
+              </div>
             );
           })
         )}
