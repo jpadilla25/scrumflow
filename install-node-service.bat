@@ -1,4 +1,4 @@
-@echo off
+@echo ON
 echo Instalando ScrumFlow con node-windows...
 
 :: Install node-windows if not installed

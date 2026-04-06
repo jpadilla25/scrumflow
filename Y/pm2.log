@@ -1,0 +1,18 @@
+2025-11-12T14:36:13: PM2 log: ===============================================================================
+2025-11-12T14:36:13: PM2 log: --- New PM2 Daemon started ----------------------------------------------------
+2025-11-12T14:36:13: PM2 log: Time                 : Wed Nov 12 2025 14:36:13 GMT-0400 (Bolivia Time)
+2025-11-12T14:36:13: PM2 log: PM2 version          : 6.0.13
+2025-11-12T14:36:13: PM2 log: Node.js version      : 22.16.0
+2025-11-12T14:36:13: PM2 log: Current arch         : x64
+2025-11-12T14:36:13: PM2 log: PM2 home             : Y
+2025-11-12T14:36:13: PM2 log: PM2 PID file         : D:\webService\ScrumFlow- (2)\ScrumFlow-\Y\pm2.pid
+2025-11-12T14:36:13: PM2 log: RPC socket file      : \\.\pipe\rpc.sock
+2025-11-12T14:36:13: PM2 log: BUS socket file      : \\.\pipe\pub.sock
+2025-11-12T14:36:13: PM2 log: Application log path : D:\webService\ScrumFlow- (2)\ScrumFlow-\Y\logs
+2025-11-12T14:36:13: PM2 log: Worker Interval      : 30000
+2025-11-12T14:36:13: PM2 log: Process dump file    : D:\webService\ScrumFlow- (2)\ScrumFlow-\Y\dump.pm2
+2025-11-12T14:36:13: PM2 log: Concurrent actions   : 2
+2025-11-12T14:36:13: PM2 log: SIGTERM timeout      : 1600
+2025-11-12T14:36:13: PM2 log: Runtime Binary       : C:\Program Files\nodejs\node.exe
+2025-11-12T14:36:13: PM2 log: ===============================================================================
+2025-11-12T14:36:13: PM2 log: PM2 successfully stopped

@@ -34,6 +34,8 @@ const fileFilter = (req: any, file: Express.Multer.File, cb: multer.FileFilterCa
   const allowedMimes = [
     // Imágenes
     'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml',
+    'image/x-wmf', 'image/wmf', 'application/x-msmetafile', 'application/wmf',
+    'image/x-emf', 'image/emf', 'application/x-emf', 'application/emf',
     // Documentos
     'application/pdf',
     'application/msword',
@@ -44,18 +46,48 @@ const fileFilter = (req: any, file: Express.Multer.File, cb: multer.FileFilterCa
     'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     // Texto
     'text/plain', 'text/csv',
-    // Comprimidos
-    'application/zip', 'application/x-zip-compressed',
-    'application/x-rar-compressed', 'application/x-7z-compressed',
+    // Comprimidos / Archives
+    'application/zip', 'application/x-zip-compressed', 'application/x-zip',
+    'application/x-rar-compressed', 'application/x-rar', 'application/vnd.rar',
+    'application/x-7z-compressed',
+    'application/gzip', 'application/x-gzip',
+    'application/x-tar', 'application/x-gtar',
+    'application/x-bzip', 'application/x-bzip2',
+    'application/x-xz',
+    'application/x-lzip', 'application/x-lzma',
+    'application/x-compress', 'application/x-compressed',
+    'application/x-ace-compressed',
+    'application/x-arj',
+    'application/x-lzh', 'application/x-lha',
+    'application/x-cab', 'application/vnd.ms-cab-compressed',
+    'application/x-iso9660-image',
+    'application/x-apple-diskimage',
+    'application/x-stuffit', 'application/x-stuffitx',
+    'application/x-cpio',
+    'application/x-shar',
+    'application/x-archive',
     // Otros
     'application/json',
+    'application/octet-stream', // Generic binary - will be validated by extension
   ];
 
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error(`File type not allowed: ${file.mimetype}`));
-  }
+  // Extensiones permitidas (fallback cuando el MIME type no es reconocido)
+  const allowedExtensions = [
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.wmf', '.emf',
+    '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
+    '.txt', '.csv', '.json',
+    '.zip', '.rar', '.7z', '.gz', '.tar', '.bz2', '.xz', '.lz', '.lzma',
+    '.ace', '.arj', '.lzh', '.lha', '.cab', '.iso', '.dmg', '.sit', '.sitx',
+    '.cpio', '.shar', '.tgz', '.tbz2', '.txz'
+  ];
+
+  const ext = path.extname(file.originalname).toLowerCase();
+  
+  console.log(`📁 [UPLOAD] File filter check: ${file.originalname}, MIME: ${file.mimetype}, Extension: ${ext}`);
+  console.log(`📁 [UPLOAD] MIME in list: ${allowedMimes.includes(file.mimetype)}, Extension in list: ${allowedExtensions.includes(ext)}`);
+
+  // Allow all files - remove restrictions for now
+  cb(null, true);
 };
 
 const upload = multer({

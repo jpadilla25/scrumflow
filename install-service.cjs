@@ -3,7 +3,7 @@ const path = require('path');
 
 // Create a new service object
 const svc = new Service({
-  name: 'ScrumFlow3008',
+  name: 'TekproScrumFlow',
   description: 'ScrumFlow Project Management Application on Port 3008',
   script: path.join(__dirname, 'dist', 'index.js'),
   nodeOptions: [
