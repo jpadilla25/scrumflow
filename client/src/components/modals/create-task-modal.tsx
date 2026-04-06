@@ -29,7 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
-import { Flame, Plus, X, ListTree, BookOpen, Bug, Wrench, Zap, ChevronDown } from "lucide-react";
+import { Flame, Plus, X, ListTree, BookOpen, Bug, Wrench, Zap, ChevronDown, Timer } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAdminNotifications } from "@/hooks/use-admin-notifications";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -64,6 +64,8 @@ interface CreateTaskModalProps {
   defaultProject?: string;
   /** status inicial (UI) a preseleccionar en el modal */
   defaultStatus?: UiStatus;
+  /** sprint preseleccionado (si estamos dentro de un sprint) */
+  defaultSprintId?: string;
 }
 
 export default function CreateTaskModal({
@@ -71,11 +73,13 @@ export default function CreateTaskModal({
   onOpenChange,
   defaultProject,
   defaultStatus = "wishlist",
+  defaultSprintId,
 }: CreateTaskModalProps) {
   const { toast } = useToast();
   const { showAdminCreationNotification } = useAdminNotifications();
   const [subTaskTitles, setSubTaskTitles] = useState<string[]>([]);
   const [newSubTitle, setNewSubTitle] = useState("");
+  const [selectedSprintId, setSelectedSprintId] = useState<string>(defaultSprintId || "none");
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -118,6 +122,13 @@ export default function CreateTaskModal({
     ? users.filter(u => u.id === selectedProject?.userId || projectMembers.some(m => m.userId === u.id))
     : users.filter(u => u.id === selectedProject?.userId);
 
+  // Fetch sprints for the selected project
+  const { data: projectSprints = [] } = useQuery<Array<{ id: string; name: string; status: string }>>({
+    queryKey: [`/api/projects/${selectedProjectId}/sprints`],
+    enabled: !!selectedProjectId,
+  });
+  const activeSprints = projectSprints.filter(s => s.status === "active" || s.status === "planning");
+
   // Sincroniza status y proyecto cuando cambia la columna o se abre el modal
   useEffect(() => {
     if (open) {
@@ -126,8 +137,9 @@ export default function CreateTaskModal({
         form.setValue("status", defaultStatus);
         form.setValue("focusToday", defaultStatus === "in-process");
       }
+      setSelectedSprintId(defaultSprintId || "none");
     }
-  }, [open, defaultProject, defaultStatus, form]);
+  }, [open, defaultProject, defaultStatus, defaultSprintId, form]);
 
   // Auto-marcar focusToday cuando el status cambia a in-process
   const currentStatus = form.watch("status");
@@ -151,6 +163,13 @@ export default function CreateTaskModal({
       const response = await apiRequest("POST", "/api/tasks", payload);
       const parentTask = await response.json();
 
+      // Assign to sprint if one is selected
+      if (selectedSprintId && selectedSprintId !== "none") {
+        try {
+          await apiRequest("POST", `/api/sprints/${selectedSprintId}/tasks`, { taskId: parentTask.id });
+        } catch { /* ignore if already added */ }
+      }
+
       // Create subtasks if any were defined
       if (subTaskTitles.length > 0) {
         for (const title of subTaskTitles) {
@@ -172,6 +191,9 @@ export default function CreateTaskModal({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+      if (selectedSprintId && selectedSprintId !== "none") {
+        queryClient.invalidateQueries({ queryKey: [`/api/sprints/${selectedSprintId}/tasks`] });
+      }
       
       // Check if it was created by admin and show appropriate notification
       if (data._adminCreated) {
@@ -192,6 +214,7 @@ export default function CreateTaskModal({
       });
       setSubTaskTitles([]);
       setNewSubTitle("");
+      setSelectedSprintId(defaultSprintId || "none");
       onOpenChange(false);
     },
     onError: () => {
@@ -418,6 +441,32 @@ export default function CreateTaskModal({
                   />
                 )}
               </div>
+
+              {/* Sprint selector */}
+              {activeSprints.length > 0 && (
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">Sprint</label>
+                  <Select value={selectedSprintId} onValueChange={setSelectedSprintId}>
+                    <SelectTrigger className="h-8 text-sm">
+                      <div className="flex items-center gap-1.5">
+                        <Timer className="h-3 w-3 text-green-600" />
+                        <SelectValue placeholder="No sprint" />
+                      </div>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No sprint</SelectItem>
+                      {activeSprints.map(s => (
+                        <SelectItem key={s.id} value={s.id}>
+                          <span className="flex items-center gap-1.5">
+                            <span className={`w-1.5 h-1.5 rounded-full ${s.status === "active" ? "bg-green-500" : "bg-blue-400"}`} />
+                            {s.name}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
 
               {/* Focus Today - compact inline */}
               <FormField

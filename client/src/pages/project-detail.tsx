@@ -497,6 +497,7 @@ export default function ProjectDetail() {
         onOpenChange={setShowCreateTask}
         defaultProject={id}
         defaultStatus={defaultStatusUi}
+        defaultSprintId={selectedSprintId !== "all" ? selectedSprintId : undefined}
       />
 
       {/* Edit Project Modal */}
